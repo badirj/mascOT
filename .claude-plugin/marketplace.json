@@ -1,0 +1,11 @@
+{
+  "name": "mascot",
+  "owner": { "name": "badirj" },
+  "plugins": [
+    {
+      "name": "mascot",
+      "source": "./",
+      "description": "Turn one mascot image into looping Lottie animations for Flutter, React, React Native and web."
+    }
+  ]
+}

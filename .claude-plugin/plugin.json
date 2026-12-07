@@ -1,0 +1,9 @@
+{
+  "name": "mascot",
+  "version": "0.1.0",
+  "description": "Turn one mascot image into looping Lottie animations (blink, look around, breathe, sway, bounce, talk) for Flutter, React, React Native and web.",
+  "author": { "name": "badirj" },
+  "repository": "https://github.com/badirj/mascOT",
+  "license": "MIT",
+  "keywords": ["mascot", "animation", "lottie", "flutter", "react", "sprite"]
+}

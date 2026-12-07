@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// mascOT MCP server: lets a coding agent (Claude Code, Codex, Cursor...) turn a
+// single mascot image into looping Lottie / sprite animations.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import path from 'node:path';
+import { inspect, previewRegions, animate } from './lib/pipeline.js';
+import { PRESETS, ANIM_NAMES } from './lib/rig.js';
+
+const server = new McpServer({ name: 'mascot', version: '0.1.0' });
+
+const ellipse = z.object({
+  cx: z.number().describe('center x, 0..1 of image width'),
+  cy: z.number().describe('center y, 0..1 of image height (0 = top)'),
+  rx: z.number().describe('horizontal radius, fraction of image width'),
+  ry: z.number().describe('vertical radius, fraction of image height'),
+});
+const eyeShape = ellipse.extend({ lid_color: z.string().optional().describe('eyelid color hex; default = sampled skin above the eye') });
+
+const img = png => ({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
+const text = t => ({ type: 'text', text: t });
+const fail = e => ({ isError: true, content: [text(String(e?.message || e))] });
+
+server.registerTool('mascot_inspect', {
+  title: 'Inspect mascot image',
+  description:
+    'Step 1. Loads a mascot image and returns it with a labeled 0.1 grid plus size and opaque bounds. ' +
+    'Look at the returned picture to estimate each eye and the mouth as ellipses in normalized 0..1 image coordinates, ' +
+    'then confirm them with mascot_preview_regions.',
+  inputSchema: { image_path: z.string().describe('Absolute path to the mascot image (PNG with transparency is best; JPG/WebP OK)') },
+}, async ({ image_path }) => {
+  try {
+    const { img: im, png } = await inspect(image_path);
+    const b = im.bounds;
+    return {
+      content: [
+        text(JSON.stringify({ width: im.width, height: im.height, opaque_bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, has_transparency: b.left > 0.01 || b.top > 0.01 || b.right < 0.99 }, null, 2) +
+          '\nGrid lines are every 0.1. Eye ellipses should wrap the whole eye including its outline (the eyelid fills this area). The mouth ellipse should wrap the mouth line with a little room to open.'),
+        img(png),
+      ],
+    };
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('mascot_preview_regions', {
+  title: 'Preview eye / mouth regions',
+  description: 'Step 2. Draws the proposed eye (blue) and mouth (pink) ellipses over the image so you can check and adjust them before animating. Iterate until each ellipse tightly wraps its eye/mouth.',
+  inputSchema: {
+    image_path: z.string(),
+    eyes: z.array(ellipse).max(4),
+    mouth: ellipse.optional(),
+  },
+}, async ({ image_path, eyes, mouth }) => {
+  try {
+    const { png } = await previewRegions(image_path, { eyes, mouth });
+    return { content: [text('Blue = eyes, pink = mouth. Adjust and re-run if anything is off.'), img(png)] };
+  } catch (e) { return fail(e); }
+});
+
+const clipSchema = z.object({
+  name: z.string().describe('clip name, used in the file name, e.g. "idle"'),
+  preset: z.enum(Object.keys(PRESETS)).optional().describe('idle | talking | happy | listening | blink'),
+  animations: z.array(z.enum(ANIM_NAMES)).optional().describe('explicit list instead of a preset: blink, look, breath, sway, bounce, talk'),
+  loop_seconds: z.number().min(1).max(12).optional().describe('loop length; default 4'),
+  intensity: z.number().min(0.2).max(3).optional().describe('scales look/breath/sway/bounce amounts; default 1'),
+  blinks_per_loop: z.number().int().min(0).max(6).optional(),
+  seed: z.number().int().optional().describe('change to vary blink / glance timing'),
+});
+
+server.registerTool('mascot_animate', {
+  title: 'Generate mascot animations',
+  description:
+    'Step 3. Generates seamlessly looping animations from one mascot image and the eye/mouth regions. ' +
+    'Outputs Lottie JSON (plays in Flutter `lottie`, React `lottie-react`, React Native `lottie-react-native`, web `lottie-web`), ' +
+    'optional sprite sheets (PNG+JSON), and an HTML preview. Returns a key-frame contact sheet (one row per clip) so you can verify the result.',
+  inputSchema: {
+    image_path: z.string(),
+    eyes: z.array(eyeShape).max(4),
+    mouth: ellipse.optional().describe('required for talking clips'),
+    output_dir: z.string().describe('where to write files, e.g. the app\'s assets/mascot folder'),
+    clips: z.array(clipSchema).optional().describe('default: [{name:"idle", preset:"idle"}]'),
+    name: z.string().optional().describe('file name prefix; default "mascot"'),
+    formats: z.array(z.enum(['lottie', 'sprite', 'html'])).optional().describe('default ["lottie","html"]'),
+    fps: z.number().int().min(8).max(60).optional(),
+    max_size: z.number().int().min(128).max(1024).optional().describe('longest side of the embedded image in px; default 512 (smaller = lighter JSON)'),
+    sprite_frame_size: z.number().int().min(64).max(1024).optional(),
+    eyes_closed_image: z.string().optional().describe('optional same-framed image with eyes closed; used instead of drawn eyelids'),
+    mouth_open_image: z.string().optional().describe('optional same-framed image with mouth open; used instead of the drawn mouth'),
+    lash_color: z.string().optional(),
+    mouth_color: z.string().optional(),
+  },
+}, async (args) => {
+  try {
+    const r = await animate(args);
+    const lines = r.results.map(c => `- ${c.name}: ${c.loop_seconds}s loop, ${c.frames} frames @ ${c.fps}fps\n` + Object.entries(c.files).map(([k, v]) => `    ${k}: ${v}`).join('\n'));
+    const summary =
+      `Generated ${r.results.length} clip(s) at ${r.image.width}x${r.image.height}:\n${lines.join('\n')}\n` +
+      `Key frames: ${r.sheetPath} (attached; each row = one clip, first column = rest pose).\n` +
+      `Eyelid colors used: ${r.regions.eyes.map(e => e.lid).join(', ') || 'n/a'}. If a lid looks the wrong color, pass lid_color for that eye.\n` +
+      `Use in Flutter: add \`lottie\` to pubspec, list the folder under flutter/assets, then Lottie.asset('${path.basename(r.results[0].files.lottie || '')}' path, repeat: true).`;
+    return { content: [text(summary), img(r.sheet)] };
+  } catch (e) { return fail(e); }
+});
+
+await server.connect(new StdioServerTransport());

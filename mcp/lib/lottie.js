@@ -1,0 +1,125 @@
+// Writes a Lottie (bodymovin 5.7) JSON from a baked clip.
+// Structure: one null "body" layer carries breathing / sway / squash / jump;
+// the mascot image, look-around copies (alpha matted), eyelid shapes and the
+// mouth shape are its children, in image pixel space.
+import { hexToRgb01 } from './color.js';
+
+const R = v => Math.round(v * 1000) / 1000;
+const K = 0.5522847498;
+
+function prop(values) {
+  // values: number[] or number[][] per frame -> static or animated Lottie property
+  const arr = values.map(v => (Array.isArray(v) ? v.map(R) : [R(v)]));
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  if (arr.every(v => same(v, arr[0]))) {
+    const v = arr[0];
+    return { a: 0, k: Array.isArray(values[0]) ? v : v[0] };
+  }
+  const dims = arr[0].length, last = arr.length - 1, k = [];
+  for (let f = 0; f <= last; f++) {
+    const keep = f === 0 || f === last || !same(arr[f], arr[f - 1]) || !same(arr[f], arr[f + 1]);
+    if (!keep) continue;
+    k.push(f === last
+      ? { t: f, s: arr[f] }
+      : { t: f, s: arr[f], i: { x: Array(dims).fill(1), y: Array(dims).fill(1) }, o: { x: Array(dims).fill(0), y: Array(dims).fill(0) } });
+  }
+  return { a: 1, k };
+}
+
+const stat = k => ({ a: 0, k });
+
+function ks({ o = stat(100), r = stat(0), p = stat([0, 0, 0]), a = stat([0, 0, 0]), s = stat([100, 100, 100]) } = {}) {
+  return { o, r, p, a, s };
+}
+
+function ellipsePath(cx, cy, rx, ry) {
+  return {
+    c: true,
+    v: [[cx, cy - ry], [cx + rx, cy], [cx, cy + ry], [cx - rx, cy]].map(p => p.map(R)),
+    i: [[-K * rx, 0], [0, -K * ry], [K * rx, 0], [0, K * ry]].map(p => p.map(R)),
+    o: [[K * rx, 0], [0, K * ry], [-K * rx, 0], [0, -K * ry]].map(p => p.map(R)),
+  };
+}
+
+const mask = (e, scale = 1) => ({ inv: false, mode: 'a', pt: stat(ellipsePath(e.cx, e.cy, e.rx * scale, e.ry * scale)), o: stat(100), x: stat(0), nm: 'mask' });
+
+const groupTr = (o = stat(100)) => ({ ty: 'tr', p: stat([0, 0]), a: stat([0, 0]), s: stat([100, 100]), r: stat(0), o, sk: stat(0), sa: stat(0), nm: 'tr' });
+
+function ellipseGroup(nm, p, s, { fill, stroke, strokeW, strokeOp, groupOp } = {}) {
+  const it = [{ ty: 'el', d: 1, p, s, nm: nm + '-el' }];
+  if (stroke) it.push({ ty: 'st', c: stat([...hexToRgb01(stroke), 1]), o: strokeOp || stat(100), w: stat(R(strokeW)), lc: 2, lj: 2, ml: 4, nm: nm + '-st' });
+  if (fill) it.push({ ty: 'fl', c: stat([...hexToRgb01(fill), 1]), o: stat(100), r: 1, nm: nm + '-fl' });
+  it.push(groupTr(groupOp));
+  return { ty: 'gr', it, nm, np: it.length - 1 };
+}
+
+export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mouthColor }) {
+  const { frames, n, fps } = clip;
+  const G = frames.map(f => f.geo);
+  const layers = [];
+  let ind = 1;
+  const BODY = ind++;
+  const common = (extra) => ({ ddd: 0, sr: 1, ao: 0, ip: 0, op: n, st: 0, bm: 0, parent: BODY, ...extra });
+
+  const assets = [{ id: 'base', w: rig.W, h: rig.H, u: '', p: base, e: 1 }];
+  if (eyesAlt) assets.push({ id: 'eyes', w: rig.W, h: rig.H, u: '', p: eyesAlt, e: 1 });
+  if (mouthAlt) assets.push({ id: 'mouth', w: rig.W, h: rig.H, u: '', p: mouthAlt, e: 1 });
+
+  // ---- mouth (top-most) ----
+  if (rig.mouth && mouthAlt) {
+    layers.push(common({ ind: ind++, ty: 2, nm: 'mouth-open', refId: 'mouth', hasMask: true, masksProperties: [mask(rig.mouth)], ks: ks({ o: prop(G.map(g => g.mouthAltOp)) }) }));
+  } else if (rig.mouth && G.some(g => g.mouth.op > 0)) {
+    const sw = Math.max(1.5, 0.1 * rig.mouth.ry);
+    layers.push(common({
+      ind: ind++, ty: 4, nm: 'mouth', hasMask: true, masksProperties: [mask(rig.mouth)], ks: ks(),
+      shapes: [
+        ellipseGroup('tongue', prop(G.map(g => g.mouth.tongue)), prop(G.map(g => g.mouth.tongueSize)), { fill: '#db6170', groupOp: prop(G.map(g => g.mouth.op)) }),
+        ellipseGroup('inner', prop(G.map(g => g.mouth.inner)), prop(G.map(g => g.mouth.innerSize)), { fill: mouthColor, stroke: lash, strokeW: sw, groupOp: prop(G.map(g => g.mouth.op)) }),
+      ],
+    }));
+  }
+
+  // ---- eyelids ----
+  rig.eyes.forEach((e, i) => {
+    if (eyesAlt) {
+      layers.push(common({ ind: ind++, ty: 2, nm: `eye${i}-closed`, refId: 'eyes', hasMask: true, masksProperties: [mask(e, 1.02)], ks: ks({ o: prop(G.map(g => g.eyesAltOp)) }) }));
+      return;
+    }
+    if (!G.some(g => g.eyes[i].lashOp > 0 || g.eyes[i].upper[1] !== G[0].eyes[i].upper[1])) return;
+    layers.push(common({
+      ind: ind++, ty: 4, nm: `eye${i}-lids`, hasMask: true, masksProperties: [mask(e, 1.06)], ks: ks(),
+      shapes: [
+        ellipseGroup('upper', prop(G.map(g => g.eyes[i].upper)), prop(G.map(g => g.eyes[i].upperSize)), {
+          fill: e.lid, stroke: lash, strokeW: Math.max(1.5, 0.12 * e.ry), strokeOp: prop(G.map(g => g.eyes[i].lashOp)),
+        }),
+        ellipseGroup('lower', prop(G.map(g => g.eyes[i].lower)), prop(G.map(g => g.eyes[i].lowerSize)), { fill: e.lid }),
+      ],
+    }));
+  });
+
+  // ---- look-around: matte + shifted copy of the image per eye ----
+  rig.eyes.forEach((e, i) => {
+    const look = G.map(g => g.eyes[i].look);
+    if (look.every(v => v[0] === 0 && v[1] === 0)) return;
+    layers.push(common({
+      ind: ind++, ty: 4, nm: `eye${i}-matte`, td: 1, ks: ks(),
+      shapes: [ellipseGroup('m', stat([R(e.cx), R(e.cy)]), stat([R(e.rx * 1.56), R(e.ry * 1.56)]), { fill: '#ffffff' })],
+    }));
+    layers.push(common({ ind: ind++, ty: 2, nm: `eye${i}-look`, refId: 'base', tt: 1, ks: ks({ p: prop(look.map(v => [v[0], v[1], 0])) }) }));
+  });
+
+  layers.push(common({ ind: ind++, ty: 2, nm: 'mascot', refId: 'base', ks: ks() }));
+
+  layers.push({
+    ddd: 0, ind: BODY, ty: 3, nm: 'body', sr: 1, ao: 0, ip: 0, op: n, st: 0, bm: 0,
+    ks: ks({
+      a: stat([R(rig.ax), R(rig.ay), 0]),
+      p: prop(G.map(g => [g.px, g.py, 0])),
+      r: prop(G.map(g => g.rot)),
+      s: prop(G.map(g => [g.sx, g.sy, 100])),
+      o: stat(0),
+    }),
+  });
+
+  return { v: '5.7.4', fr: fps, ip: 0, op: n, w: rig.CW, h: rig.CH, nm: name, ddd: 0, assets, layers, markers: [] };
+}

@@ -1,0 +1,27 @@
+{
+  "name": "mascot-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that turns a single mascot image into Lottie / sprite animations (blink, look, breathe, sway, bounce, talk) for Flutter, React and web.",
+  "type": "module",
+  "bin": {
+    "mascot-mcp": "mcp/server.js"
+  },
+  "files": [
+    "mcp",
+    "core"
+  ],
+  "scripts": {
+    "start": "node mcp/server.js",
+    "web": "python -m http.server 5173",
+    "test": "node mcp/test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  }
+}

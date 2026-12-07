@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mascOT — Maskot Animatör</title>
+  <link rel="stylesheet" href="src/style.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">masc<b>OT</b></div>
+    <div class="tag">Tek görselden canlı maskot: göz kırpma, bakınma, nefes, konuşma</div>
+  </header>
+
+  <main>
+    <section class="stage-col">
+      <div class="toolbar">
+        <button id="btnPlay" class="primary" disabled>▶ Oynat</button>
+        <span class="sep"></span>
+        <button id="btnEye" disabled title="Görsel üzerinde sürükleyerek göz çiz">＋ Göz</button>
+        <button id="btnMouth" disabled title="Görsel üzerinde sürükleyerek ağız çiz">＋ Ağız</button>
+        <button id="btnDelete" disabled>Sil</button>
+        <span id="hint" class="hint">Başlamak için görsel yükle ya da örnek maskotu dene.</span>
+      </div>
+      <div id="stage" class="stage">
+        <div id="drop" class="drop">
+          <p><b>Maskot görselini buraya sürükle</b><br />PNG (şeffaf arka plan en iyisi), JPG, WebP</p>
+          <div class="row">
+            <label class="btn primary">Görsel seç<input type="file" id="fileBase" accept="image/*" hidden /></label>
+            <button id="btnDemo">Örnek maskotla dene</button>
+          </div>
+        </div>
+        <div id="canvasWrap" class="canvas-wrap" hidden>
+          <canvas id="gl"></canvas>
+          <canvas id="overlay"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <details open>
+        <summary>Görseller</summary>
+        <div class="field">
+          <span>Ana görsel</span>
+          <label class="btn small">Değiştir<input type="file" id="fileBase2" accept="image/*" hidden /></label>
+        </div>
+        <div class="field">
+          <span>Gözler kapalı hali <i>(opsiyonel)</i></span>
+          <span>
+            <label class="btn small">Yükle<input type="file" id="fileEyes" accept="image/*" hidden /></label>
+            <button class="small ghost" id="clearEyes" hidden>✕</button>
+          </span>
+        </div>
+        <div class="field">
+          <span>Ağız açık hali <i>(opsiyonel)</i></span>
+          <span>
+            <label class="btn small">Yükle<input type="file" id="fileMouth" accept="image/*" hidden /></label>
+            <button class="small ghost" id="clearMouth" hidden>✕</button>
+          </span>
+        </div>
+        <p class="note">Ek görseller verirsen kırpma/konuşma o karelerden yapılır (daha gerçekçi). Vermezsen göz kapağı ve ağız otomatik çizilir.</p>
+      </details>
+
+      <details open>
+        <summary>Seçili bölge</summary>
+        <div id="selNone" class="note">Bir göz veya ağız seç (tıkla). Taşımak için sürükle, kenardaki tutamaçlarla boyutlandır.</div>
+        <div id="selEye" hidden>
+          <div class="field"><span>Göz kapağı rengi</span><input type="color" id="lidColor" /></div>
+          <button class="small" id="btnPickLid">Görselden otomatik al</button>
+        </div>
+        <div id="selMouth" hidden>
+          <div class="field"><span>Ağız içi rengi</span><input type="color" id="mouthColor" /></div>
+        </div>
+        <div class="field"><span>Çizgi / kirpik rengi</span><input type="color" id="lashColor" /></div>
+      </details>
+
+      <details open>
+        <summary>Animasyonlar</summary>
+        <div class="field"><span>Döngü süresi</span><span class="val"><input type="range" id="loop" min="2" max="12" step="1" /><output for="loop"></output>s</span></div>
+        <div id="anims"></div>
+        <div class="row">
+          <button class="small" id="btnShuffle">🎲 Rastgele zamanlama</button>
+          <button class="small" id="btnMic">🎤 Mikrofonla konuştur</button>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Dışa aktar</summary>
+        <div class="field"><span>Kare boyutu</span>
+          <select id="expSize"><option value="128">128 px</option><option value="256" selected>256 px</option><option value="512">512 px</option></select>
+        </div>
+        <div class="field"><span>FPS</span>
+          <select id="expFps"><option>12</option><option selected>24</option><option>30</option></select>
+        </div>
+        <div class="grid2">
+          <button id="btnSprite" disabled>Sprite sheet (PNG+JSON)</button>
+          <button id="btnWebm" disabled>Video (WebM, şeffaf)</button>
+          <button id="btnSave" disabled>Projeyi kaydet (.json)</button>
+          <label class="btn">Proje aç<input type="file" id="fileProject" accept=".json,application/json" hidden /></label>
+          <button id="btnEmbed" disabled>Web'e göm (kod)</button>
+        </div>
+        <pre id="embedCode" hidden></pre>
+        <p id="status" class="note"></p>
+      </details>
+    </aside>
+  </main>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>
