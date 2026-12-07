@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { loadImage, autoLid, analyzeEye, svgToPng } from './image.js';
+import { loadImage, autoLid, analyzeEye, svgToPng, extractParts } from './image.js';
 import { averageHex, hexDistance } from './color.js';
-import { buildRig, bakeClip, clipParams } from './rig.js';
+import { buildRig, bakeClip, clipParams, frameGeometry } from './rig.js';
+import { mergeParams } from '../../core/animator.js';
 import { buildLottie } from './lottie.js';
 import { frameSVG, overlaySVG } from './svg.js';
 
@@ -47,6 +48,34 @@ function regionsCrop(regions) {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+const PRESETS_ACTION = { wave: 'wave', cheer: 'cheer', run: 'run', walk: 'walk', dance: 'dance' };
+
+/** Overlay of part polygons + pivots, and test renders: cut base, rest, cheer, run. */
+export async function previewParts(imagePath, parts, eyes = [], mouth = null) {
+  const img = await loadImage(imagePath, 768);
+  const overlay = await svgToPng(overlaySVG(img, { eyes, mouth, parts, outW: 640 }));
+  const cutImg = await loadImage(imagePath, 768);
+  const cut = await extractParts(cutImg, parts);
+  const rig = buildRig(cutImg, { eyes: prepareEyes(cutImg, eyes), mouth, parts: cut.parts });
+  const media = { base: cutImg.dataURL, lash: '#2a1a1a', mouthColor: '#3b0d14' };
+  const cell = 300, k = cell / Math.max(rig.CW, rig.CH), cw = Math.round(rig.CW * k), ch = Math.round(rig.CH * k);
+  const rest = { blink: 0, look: [0, 0], talk: 0 };
+  const poses = [
+    // base with the limbs removed (check for leftovers / holes)
+    { geo: frameGeometry({ ...rig, parts: [] }, { ...rest }), noParts: true },
+    { geo: frameGeometry(rig, { ...rest, action: 'none', t: 0 }) },
+    { geo: frameGeometry(rig, { ...rest, action: 'cheer', t: 0.125, loop: 2 }) },
+    { geo: frameGeometry(rig, { ...rest, action: 'run', t: 0.1, loop: 2 }) },
+  ];
+  const tiles = [];
+  for (let i = 0; i < poses.length; i++) {
+    const r = poses[i].noParts ? { ...rig, parts: [] } : rig;
+    tiles.push({ input: await svgToPng(frameSVG(r, poses[i].geo, { ...media, outW: cw, outH: ch, background: i ? '#f2f2f5' : '#dfe8f0' })), left: i * (cw + 6), top: 0 });
+  }
+  const sheet = await sharp({ create: { width: 4 * (cw + 6), height: ch, channels: 4, background: '#ffffff' } }).composite(tiles).png().toBuffer();
+  return { overlay, sheet, parts: cut.parts.map(p => ({ name: p.name, kind: p.kind, side: p.side, layer: p.layer, bone: p.bone, pivot: p.pivot.map(Math.round), pixels: p.pixels })), filled: cut.filled };
+}
+
 const slug = s => String(s || 'clip').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'clip';
 
 /**
@@ -57,10 +86,11 @@ export async function animate(opts) {
   const fps = opts.fps || 24;
   const base = await loadImage(opts.image_path, opts.max_size || 512);
   const size = { width: base.width, height: base.height };
+  const cut = opts.parts?.length ? await extractParts(base, opts.parts) : { parts: [] };
   const eyesAlt = opts.eyes_closed_image ? await loadImage(opts.eyes_closed_image, 0, size) : null;
   const mouthAlt = opts.mouth_open_image ? await loadImage(opts.mouth_open_image, 0, size) : null;
 
-  const regions = { eyes: prepareEyes(base, opts.eyes, opts.look_mode), mouth: opts.mouth || null };
+  const regions = { eyes: prepareEyes(base, opts.eyes, opts.look_mode), mouth: opts.mouth || null, parts: cut.parts };
   const lash = opts.lash_color || '#2a1a1a', mouthColor = opts.mouth_color || '#3b0d14';
   const rig = buildRig(base, regions, { alt: { eyes: !!eyesAlt, mouth: !!mouthAlt } });
   const formats = new Set(opts.formats || ['lottie', 'mascot', 'html']);
@@ -78,6 +108,10 @@ export async function animate(opts) {
 
   const results = [], sheetRows = [];
   for (const c of clips) {
+    const limbAction = c.action || PRESETS_ACTION[c.preset];
+    if (limbAction && limbAction !== 'idle' && !cut.parts.some(p => p.kind === 'arm' || p.kind === 'leg')) {
+      throw new Error(`Clip "${c.name}" (${limbAction}) needs arm/leg parts. Define them with mascot_preview_parts first.`);
+    }
     if ((c.preset === 'talking' || c.animations?.includes('talk')) && !regions.mouth) {
       throw new Error(`Clip "${c.name}" needs talking but no mouth region was given.`);
     }
@@ -113,6 +147,7 @@ export async function animate(opts) {
     if (params.look.on) pick.add(best(s => Math.hypot(...s.look)));
     if (params.bounce.on) { pick.add(best(s => s.jump)); pick.add(best(s => s.squash)); }
     if (params.sway.on) pick.add(best(s => s.sway));
+    if (params.action && params.action !== 'idle') for (const k of [0.15, 0.35, 0.6, 0.85]) pick.add(Math.round(clip.n * k));
     for (let i = 1; pick.size < 6 && i < 6; i++) pick.add(Math.round((clip.n * i) / 6));
     sheetRows.push([...pick].slice(0, 6).sort((a, b) => a - b).map(i => clip.frames[i].geo));
 
@@ -153,6 +188,10 @@ function runtimeDoc(name, rig, base, eyesAlt, mouthAlt, style) {
     mouthOpen: mouthAlt ? { png: b64(mouthAlt) } : null,
     canvas: { width: rig.CW, height: rig.CH, padX: r(rig.padX), padY: r(rig.padY) },
     anchor: { x: r(rig.ax), y: r(rig.ay) }, span: r(rig.span),
+    parts: rig.parts.map(p => ({
+      name: p.name, chain: p.chain, kind: p.kind, side: p.side, layer: p.layer, parent: p.parent, bone: p.bone, bones: p.bones,
+      x: p.x, y: p.y, w: p.w, h: p.h, pivot: p.pivot.map(r), png: p.png.toString('base64'),
+    })),
     eyes: rig.eyes.map(e => ({
       ...ell(e), lid: e.lid, sclera: e.sclera, pupil: ell(e.pupil),
       shadeCenter: e.shadeCenter.map(r), shadeRadius: r(e.shadeRadius),

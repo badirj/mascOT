@@ -94,6 +94,221 @@ export function analyzeEye(img, e) {
   };
 }
 
+function inPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Cut limbs out of the image. Each part: { name, kind, side, layer, polygon:[[x,y]...], pivot:[x,y] } (normalized).
+ * The base image loses those pixels; holes fully enclosed by the body are painted in
+ * from their surroundings so nothing shows through when the limb moves.
+ * Returns parts with pixel bbox, pivot and PNG.
+ */
+export async function extractParts(img, parts = []) {
+  const { raw, width: w, height: h } = img;
+  const removed = new Uint8Array(w * h);
+  const out = [];
+  for (const p of parts) {
+    const poly = p.polygon.map(([x, y]) => [x * w, y * h]);
+    const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+    const mask = new Uint8Array(w * h);
+    let frontier = [];
+    for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(h - 1, Math.ceil(Math.max(...ys))); y++)
+      for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(w - 1, Math.ceil(Math.max(...xs))); x++) {
+        const q = y * w + x;
+        if (raw[q * 4 + 3] === 0 || !inPolygon(x + 0.5, y + 0.5, poly)) continue;
+        mask[q] = 1; frontier.push(q);
+      }
+    // Grow a little past the polygon into pixels of the limb's own color (and soft edge pixels),
+    // so slivers hidden under the body edge or outside a rough polygon come along with the limb.
+    // Each grown pixel is compared with the polygon pixel it started from (no color drift).
+    const steps = p.grow ?? Math.round(0.018 * Math.max(w, h));
+    let seeds = frontier.map(q => [q, q]);
+    for (let s = 0; s < steps && seeds.length; s++) {
+      const next = [];
+      for (const [q, src] of seeds) {
+        const x = q % w;
+        for (const n of [x > 0 ? q - 1 : -1, x < w - 1 ? q + 1 : -1, q - w, q + w]) {
+          if (n < 0 || n >= w * h || mask[n] || removed[n] || raw[n * 4 + 3] === 0) continue;
+          const dr = raw[n * 4] - raw[src * 4], dg = raw[n * 4 + 1] - raw[src * 4 + 1], db = raw[n * 4 + 2] - raw[src * 4 + 2];
+          if (Math.sqrt(dr * dr + dg * dg + db * db) < 48) { mask[n] = 1; next.push([n, src]); }
+        }
+      }
+      seeds = next;
+    }
+    // then take the limb's soft anti-aliased rim (semi-transparent pixels touching it)
+    for (let s = 0; s < 3; s++) {
+      const add = [];
+      for (let q = 0; q < w * h; q++) {
+        if (mask[q] || removed[q] || raw[q * 4 + 3] === 0 || raw[q * 4 + 3] > 170) continue;
+        const x = q % w;
+        if ((x > 0 && mask[q - 1]) || (x < w - 1 && mask[q + 1]) || (q >= w && mask[q - w]) || (q < w * (h - 1) && mask[q + w])) add.push(q);
+      }
+      for (const q of add) mask[q] = 1;
+    }
+    const { segs, kept } = segmentLimb(mask, w, h, p);
+    for (const q of kept) mask[q] = 0;
+    if (!segs[0].px.length) throw new Error(`Part "${p.name}" has no visible pixels inside its polygon.`);
+    const root = out.length;
+    for (let b = 0; b < segs.length; b++) {
+      const sg = segs[b];
+      let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (const q of sg.px) {
+        const x = q % w, y = (q / w) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+      if (x1 < 0) throw new Error(`Part "${p.name}" bone ${b} is empty: move its joint along the limb.`);
+      const pw = x1 - x0 + 1, ph = y1 - y0 + 1, buf = Buffer.alloc(pw * ph * 4);
+      for (const q of sg.px) raw.copy(buf, (((q / w) | 0) - y0) * pw * 4 + ((q % w) - x0) * 4, q * 4, q * 4 + 4);
+      const png = await sharp(buf, { raw: { width: pw, height: ph, channels: 4 } }).png({ compressionLevel: 9 }).toBuffer();
+      out.push({
+        name: segs.length > 1 ? `${p.name}.${b}` : p.name, chain: p.name, bone: b, bones: segs.length, parent: b ? root + b - 1 : -1,
+        kind: p.kind || 'other', side: p.side || (p.pivot[0] < 0.5 ? 'left' : 'right'), layer: p.layer || 'behind',
+        x: x0, y: y0, w: pw, h: ph, pivot: sg.pivot, pixels: sg.own,
+        png, dataURL: 'data:image/png;base64,' + png.toString('base64'),
+      });
+    }
+    // cut the limb out of the body only after every bone copied its pixels (caps overlap)
+    for (let q = 0; q < w * h; q++) if (mask[q]) { raw[q * 4 + 3] = 0; removed[q] = 1; }
+  }
+  removeSlivers(img, removed);
+  const filled = inpaintEnclosed(img, removed);
+  img.png = await sharp(raw, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 9 }).toBuffer();
+  img.dataURL = 'data:image/png;base64,' + img.png.toString('base64');
+  return { parts: out, filled };
+}
+
+/**
+ * Split a limb mask into bones at its joints (elbow, wrist / knee, ankle).
+ * Each joint is re-centered across the limb; the cut runs perpendicular to the bone
+ * and both bones get a round cap of the limb's own pixels there, so the joint stays
+ * closed at any bend (classic cut-out puppet joint).
+ */
+function segmentLimb(mask, w, h, p) {
+  let pivot = [p.pivot[0] * w, p.pivot[1] * h];
+  let pts = [];
+  for (let q = 0; q < w * h; q++) if (mask[q]) pts.push(q);
+  const J = (p.joints || []).map(([x, y]) => [x * w, y * h]);
+  const at = (x, y) => { const xi = Math.round(x), yi = Math.round(y); return xi >= 0 && yi >= 0 && xi < w && yi < h && mask[yi * w + xi]; };
+  const norm = v => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
+  const across = (j, u) => {
+    const reach = sgn => { let d = 0, miss = 0, last = 0; while (d < Math.max(w, h) && miss < 3) { d += 0.5; if (at(j[0] + u[0] * d * sgn, j[1] + u[1] * d * sgn)) { last = d; miss = 0; } else miss++; } return last; };
+    const a = reach(1), b = reach(-1);
+    return { c: [j[0] + u[0] * (a - b) / 2, j[1] + u[1] * (a - b) / 2], half: (a + b) / 2 };
+  };
+  // Round the root end: the part of the limb hidden behind the body at rest (past the
+  // pivot) would swing out as a square stub, so it stays in the body image instead.
+  const kept = [];
+  {
+    let dir;
+    if (J.length) dir = norm([J[0][0] - pivot[0], J[0][1] - pivot[1]]);
+    else { let sx = 0, sy = 0; for (const q of pts) { sx += q % w; sy += (q / w) | 0; } dir = norm([sx / pts.length - pivot[0], sy / pts.length - pivot[1]]); }
+    const x = across(pivot, [-dir[1], dir[0]]);
+    if (x.half > 1) {
+      pivot = x.c.map(v => Math.round(v * 100) / 100);
+      const r = x.half;
+      pts = pts.filter(q => {
+        const px = q % w + 0.5 - pivot[0], py = ((q / w) | 0) + 0.5 - pivot[1];
+        if (px * dir[0] + py * dir[1] >= 0 || px * px + py * py <= r * r) return true;
+        kept.push(q); return false;
+      });
+    }
+  }
+  if (!J.length) return { segs: [{ px: pts, own: pts.length, pivot }], kept };
+  const chain = [pivot, ...J];
+  const joints = J.map((j, k) => {
+    const din = [j[0] - chain[k][0], j[1] - chain[k][1]];
+    const dout = k + 1 < J.length ? [J[k + 1][0] - j[0], J[k + 1][1] - j[1]] : din;
+    const a1 = norm(din), a2 = norm(dout), n = norm([a1[0] + a2[0], a1[1] + a2[1]]), u = [-n[1], n[0]];
+    const { c, half } = across(j, u);
+    const len = Math.min(Math.hypot(...din), Math.hypot(...dout));
+    return { c, n, r: Math.max(1.5, Math.min(half, 0.45 * len)) };
+  });
+  const segs = chain.map((_, b) => ({ px: [], own: 0, pivot: b ? joints[b - 1].c.map(v => Math.round(v * 100) / 100) : pivot }));
+  for (const q of pts) {
+    const x = q % w + 0.5, y = ((q / w) | 0) + 0.5;
+    let b = 0;
+    while (b < joints.length && (x - joints[b].c[0]) * joints[b].n[0] + (y - joints[b].c[1]) * joints[b].n[1] > 0) b++;
+    segs[b].px.push(q); segs[b].own++;
+    // caps: pixels near a joint belong to both bones that meet there
+    for (let k = 0; k < joints.length; k++) {
+      const jt = joints[k];
+      if (Math.hypot(x - jt.c[0], y - jt.c[1]) > jt.r) continue;
+      const other = b === k ? k + 1 : b === k + 1 ? k : -1;
+      if (other >= 0) segs[other].px.push(q);
+    }
+  }
+  return { segs, kept };
+}
+
+/** Drop hairline leftovers (1–2 px wide edges of a cut limb) near the cut. */
+function removeSlivers(img, removed) {
+  const { raw, width: w, height: h } = img, R = 3, near = new Uint8Array(w * h);
+  for (let q = 0; q < w * h; q++) if (removed[q]) {
+    const x = q % w, y = (q / w) | 0;
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) near[yy * w + xx] = 1;
+    }
+  }
+  const drop = [];
+  for (let q = 0; q < w * h; q++) {
+    if (!near[q] || removed[q] || raw[q * 4 + 3] < 20) continue;
+    const x = q % w, y = (q / w) | 0;
+    let n = 0, tot = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      tot++; if (raw[(yy * w + xx) * 4 + 3] >= 20) n++;
+    }
+    if (n < tot * 0.3) drop.push(q);
+  }
+  for (const q of drop) { raw[q * 4 + 3] = 0; removed[q] = 1; }
+  return drop.length;
+}
+
+/** Fill removed pixels that are enclosed by the body (not connected to the outside) by growing inward. */
+function inpaintEnclosed(img, removed) {
+  const { raw, width: w, height: h } = img;
+  const outside = new Uint8Array(w * h), stack = [];
+  const open = p => raw[p * 4 + 3] < 20;
+  for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+  while (stack.length) {
+    const p = stack.pop();
+    if (outside[p] || !open(p)) continue;
+    outside[p] = 1;
+    const x = p % w;
+    if (x > 0) stack.push(p - 1); if (x < w - 1) stack.push(p + 1);
+    if (p >= w) stack.push(p - w); if (p < w * (h - 1)) stack.push(p + w);
+  }
+  let hole = [];
+  for (let p = 0; p < w * h; p++) if (removed[p] && !outside[p]) hole.push(p);
+  const total = hole.length;
+  const isHole = new Uint8Array(w * h);
+  for (const p of hole) isHole[p] = 1;
+  while (hole.length) {
+    const next = [], fills = [];
+    for (const p of hole) {
+      const x = p % w; let r = 0, g = 0, b = 0, n = 0;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || isHole[q] || raw[q * 4 + 3] < 128) continue;
+        r += raw[q * 4]; g += raw[q * 4 + 1]; b += raw[q * 4 + 2]; n++;
+      }
+      if (n) fills.push([p, r / n, g / n, b / n]); else next.push(p);
+    }
+    if (!fills.length) break;
+    for (const [p, r, g, b] of fills) { raw[p * 4] = r; raw[p * 4 + 1] = g; raw[p * 4 + 2] = b; raw[p * 4 + 3] = 255; isHole[p] = 0; }
+    hole = next;
+  }
+  return total;
+}
+
 /** Make a flat background transparent (flood fill from the borders). No-op if the image already has transparency. */
 export function removeFlatBackground(img, tolerance = 28) {
   const { raw, width: w, height: h } = img;

@@ -2,6 +2,7 @@
 // Both the Lottie writer and the SVG frame renderer read from it, so the
 // preview PNGs show exactly what the Lottie file will do.
 import { createAnimator, mergeParams } from '../../core/animator.js';
+import { limbPose } from '../../core/limbs.js';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -14,12 +15,19 @@ export const PRESETS = {
   happy:     { blink: { on: true, count: 1 }, look: { on: false }, breath: { on: false }, sway: { on: true, amount: 0.04 }, bounce: { on: true, amount: 0.07 }, talk: { on: false } },
   listening: { blink: { on: true, count: 2, double: 0.6 }, look: { on: true, amount: 0.15 }, breath: { on: true, amount: 0.015 }, sway: { on: true, amount: 0.015 }, bounce: { on: false }, talk: { on: false } },
   blink:     { blink: { on: true, count: 1, double: 0 }, look: { on: false }, breath: { on: false }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
+  // limb presets: need arm / leg parts (cut-outs)
+  wave:      { loop: 2, action: 'wave', blink: { on: true, count: 1 }, look: { on: false }, breath: { on: true }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
+  cheer:     { loop: 2, action: 'cheer', blink: { on: true, count: 1 }, look: { on: false }, breath: { on: false }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
+  run:       { loop: 2, action: 'run', blink: { on: true, count: 1 }, look: { on: false }, breath: { on: false }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
+  walk:      { loop: 3.6, action: 'walk', blink: { on: true, count: 1 }, look: { on: true, amount: 0.12 }, breath: { on: false }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
+  dance:     { loop: 4, action: 'dance', blink: { on: true, count: 2 }, look: { on: false }, breath: { on: false }, sway: { on: false }, bounce: { on: false }, talk: { on: false } },
 };
 export const ANIM_NAMES = ['blink', 'look', 'breath', 'sway', 'bounce', 'talk'];
 
 /** Build animator params for a clip description. */
 export function clipParams(clip = {}, style = {}) {
   const preset = PRESETS[clip.preset || (clip.animations ? '' : 'idle')] || {};
+  // note: presets may set loop/action; explicit clip fields below win
   const p = mergeParams(structuredClone(preset));
   if (clip.animations) for (const n of ANIM_NAMES) p[n].on = clip.animations.includes(n);
   const k = clip.intensity ?? 1;
@@ -27,6 +35,8 @@ export function clipParams(clip = {}, style = {}) {
   if (clip.loop_seconds) p.loop = clip.loop_seconds;
   if (clip.blinks_per_loop != null) p.blink.count = clip.blinks_per_loop;
   if (clip.seed != null) p.seed = clip.seed;
+  if (clip.action) p.action = clip.action;
+  if (clip.wave_side) p.waveSide = clip.wave_side;
   if (style.lash) p.lash = style.lash;
   if (style.mouthColor) p.mouthColor = style.mouthColor;
   return p;
@@ -49,11 +59,17 @@ export function buildRig(img, regions, { pad = 0.12, alt = {} } = {}) {
     })),
     mouth: regions.mouth ? toPx(regions.mouth) : null,
     hasEyesAlt: !!alt.eyes, hasMouthAlt: !!alt.mouth,
+    parts: regions.parts || [],   // already in pixels (from extractParts)
   };
 }
 
 /** Geometry for one animator state. */
-export function frameGeometry(rig, s) {
+export function frameGeometry(rig, s0) {
+  let s = s0, limbs = null;
+  if (rig.parts.length) {
+    limbs = limbPose(s0.action || 'idle', s0.t || 0, rig.parts, s0.loop || 0, { waveSide: s0.waveSide });
+    s = { ...s0, jump: (s0.jump || 0) + limbs.body.jump, sway: (s0.sway || 0) + limbs.body.sway, squash: (s0.squash || 0) + limbs.body.squash };
+  }
   const b = s.breath || 0, q = s.squash || 0;
   const g = {
     px: rig.padX + rig.ax,
@@ -65,6 +81,7 @@ export function frameGeometry(rig, s) {
     mouth: null,
     eyesAltOp: s.blink >= 0.45 ? 100 : 0,
     mouthAltOp: clamp((s.talk || 0) * 2) * 100,
+    parts: rig.parts.map((p, i) => ({ rot: limbs.parts[i].rot, dx: 0, dy: limbs.parts[i].dy * rig.H })),
   };
   const bl = s.blink || 0, look = s.look || [0, 0];
   for (const e of rig.eyes) {

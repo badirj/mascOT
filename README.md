@@ -15,6 +15,16 @@ Ajan görseli inceler, gözleri ve ağzı kendisi bulur, önizlemeyle kontrol ed
 | `happy` | zıplama, squash & stretch, göz kırpma |
 | `listening` | çift göz kırpma, küçük bakınmalar |
 | `blink` | sadece göz kırpma |
+| `wave` | bir eliyle el sallar |
+| `cheer` | iki kol yukarıda tezahürat, küçük zıplamalar |
+| `walk` | yürüyüş: kollar ve bacaklar sırayla |
+| `run` | koşu: bacaklar kalkar, kollar sallanır, gövde zıplar |
+| `dance` | dans: kollar açılır, gövde sağa sola |
+
+Son beş klip kol ve bacak ister. Ajan her uzuv için şunları verir: omuz ya da kalça noktası, kabaca bir çokgen ve kollarda dirsek ile bilek noktaları. Araç bunlarla şunları yapar:
+- uzvu görselden keser ve arkada kalan boşluğu doldurur;
+- kolu üst kol, ön kol ve el olarak üç kemiğe böler;
+- ek yerlerine yuvarlak kapak koyar, böylece kol tek bir sopa gibi dönmez: dirsekten bükülür, el bilekten sallanır. Örnek: [examples/brain/rig.json](examples/brain/rig.json)
 
 Çıktılar:
 - **`.mascot.json` + `mascot_flutter` paketi (canlı maskot):** Sabit bir döngü değil. Maskot rastgele göz kırpar, etrafa bakar, parmağı gözleriyle takip eder, mikrofon/TTS ses seviyesiyle ağzını oynatır, kodla `happy()`, `bounce()` ve `sleepy` gibi tepkiler verir. Rive'ın state machine'le yaptığı işi, tek PNG'den ve elle hiçbir çalışma yapmadan yapar. Ayrıntılar: [flutter/mascot_flutter](flutter/mascot_flutter/README.md)
@@ -38,6 +48,9 @@ mascot.happy();            // zıpla
 mascot.talkLevel = 0.7;    // ses seviyesiyle konuş
 mascot.lookAt(const Offset(1, 0));
 mascot.sleepy = true;
+mascot.wave();             // el salla
+mascot.cheer();            // tezahürat
+mascot.run();              // koş (walk(), dance(), stop())
 ```
 
 Örnek uygulama [flutter/mascot_flutter/example](flutter/mascot_flutter/example/lib/main.dart) klasöründe. İçinde beyin maskotu, butonlar ve ses seviyesi slider'ı var.
@@ -79,7 +92,8 @@ Windows'ta `npx` doğrudan çalışmazsa `"command": "cmd", "args": ["/c", "npx"
 |---|---|
 | `mascot_inspect` | Görseli 0.1'lik ızgarayla ajana gösterir; boyutu ve dolu alanı döner |
 | `mascot_preview_regions` | Ajanın tahmin ettiği göz/ağız elipslerini görselin üstüne çizer, ajan düzeltir |
-| `mascot_animate` | Lottie, sprite ve HTML dosyalarını yazar; her klip için anahtar kare özeti döner |
+| `mascot_preview_parts` | Kol ve bacak çokgenlerini çizer, uzuvları keser; boşluk doldurulmuş hâli ve tezahürat/koşu pozlarını gösterir |
+| `mascot_animate` | Lottie, `.mascot.json`, sprite ve HTML dosyalarını yazar; her klip için anahtar kare özeti döner |
 
 ## Nasıl çalışıyor
 

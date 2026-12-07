@@ -77,7 +77,27 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
   if (eyesAlt) assets.push({ id: 'eyes', w: rig.W, h: rig.H, u: '', p: eyesAlt, e: 1 });
   if (mouthAlt) assets.push({ id: 'mouth', w: rig.W, h: rig.H, u: '', p: mouthAlt, e: 1 });
 
-  // ---- mouth (top-most) ----
+  rig.parts.forEach((p, i) => assets.push({ id: `part${i}`, w: p.w, h: p.h, u: '', p: p.dataURL, e: 1 }));
+  // bones are parented: a child's position is its joint in the parent image's own space
+  const partInd = rig.parts.map(() => ind++);
+  const partLayer = (p, i) => {
+    const par = p.parent >= 0 ? rig.parts[p.parent] : null, ox = par ? par.x : 0, oy = par ? par.y : 0;
+    return common({
+      ind: partInd[i], ty: 2, nm: p.name || `part${i}`, refId: `part${i}`, ...(par ? { parent: partInd[p.parent] } : {}),
+      ks: ks({
+        a: stat([R(p.pivot[0] - p.x), R(p.pivot[1] - p.y), 0]),
+        p: prop(G.map(g => [p.pivot[0] - ox + g.parts[i].dx, p.pivot[1] - oy + g.parts[i].dy, 0])),
+        r: prop(G.map(g => g.parts[i].rot)),
+      }),
+    });
+  };
+  // Lottie draws earlier layers on top: child bones (hand) go before their parents
+  const partOrder = rig.parts.map((_, i) => i).reverse();
+
+  // ---- limbs in front of the body (top-most) ----
+  partOrder.forEach(i => { if (rig.parts[i].layer === 'front') layers.push(partLayer(rig.parts[i], i)); });
+
+  // ---- mouth ----
   if (rig.mouth && mouthAlt) {
     layers.push(common({ ind: ind++, ty: 2, nm: 'mouth-open', refId: 'mouth', hasMask: true, masksProperties: [mask(rig.mouth)], ks: ks({ o: prop(G.map(g => g.mouthAltOp)) }) }));
   } else if (rig.mouth && G.some(g => g.mouth.op > 0)) {
@@ -137,6 +157,9 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
   });
 
   layers.push(common({ ind: ind++, ty: 2, nm: 'mascot', refId: 'base', ks: ks() }));
+
+  // ---- limbs behind the body ----
+  partOrder.forEach(i => { if (rig.parts[i].layer !== 'front') layers.push(partLayer(rig.parts[i], i)); });
 
   layers.push({
     ddd: 0, ind: BODY, ty: 3, nm: 'body', sr: 1, ao: 0, ip: 0, op: n, st: 0, bm: 0,

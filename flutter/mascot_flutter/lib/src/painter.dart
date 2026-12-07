@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 
 import 'controller.dart';
+import 'limbs.dart';
 import 'model.dart';
 
 // Must match mcp/lib/rig.js so previews, Lottie files and the live view agree.
@@ -64,6 +65,28 @@ class MascotPainter extends CustomPainter {
     canvas.scale(sx, sy);
     canvas.translate(-d.anchor.dx, -d.anchor.dy);
 
+    final w = p.actionBlend * p.actionBlend * (3 - 2 * p.actionBlend);
+    // a bone turns around its joint, on top of its parent's transform
+    void bone(MascotPart pt) {
+      if (pt.parent >= 0) bone(d.parts[pt.parent]);
+      final (r0, y0) = limbPartPose(p.prevAction, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
+      final (r1, y1) = limbPartPose(p.action, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
+      final rot = r0 + (r1 - r0) * w, dy = (y0 + (y1 - y0) * w) * H;
+      canvas.translate(pt.pivot.dx, pt.pivot.dy + dy);
+      canvas.rotate(rot * math.pi / 180);
+      canvas.translate(-pt.pivot.dx, -pt.pivot.dy);
+    }
+
+    void part(MascotPart pt) {
+      canvas.save();
+      bone(pt);
+      canvas.drawImage(pt.image, pt.origin, _img);
+      canvas.restore();
+    }
+
+    for (final pt in d.parts) {
+      if (!pt.front) part(pt);
+    }
     canvas.drawImage(d.image, Offset.zero, _img);
 
     // ---- gaze ----
@@ -145,6 +168,10 @@ class MascotPainter extends CustomPainter {
         );
       }
       canvas.restore();
+    }
+
+    for (final pt in d.parts) {
+      if (pt.front) part(pt);
     }
 
     canvas.restore();

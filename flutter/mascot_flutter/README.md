@@ -15,6 +15,10 @@ MascotView(
 mascot.blink();
 mascot.happy();             // double hop
 mascot.bounce(times: 3);
+// needs a rig with arm/leg parts (mascot_preview_parts → mascot_animate):
+mascot.wave();              // or wave(side: 'left')
+mascot.cheer();
+mascot.walk(); mascot.run(); mascot.dance(); mascot.stop();
 mascot.lookAt(const Offset(1, 0));   // look right (x,y in -1..1)
 mascot.clearLook();
 mascot.speaking = true;     // simulated talking

@@ -11,6 +11,15 @@ export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, 
   const grad = (id, e, hex) => `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(e.shadeCenter[0])}" cy="${f(e.shadeCenter[1])}" r="${f(e.shadeRadius)}">` +
     sphereStops(hex).map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('') + `</radialGradient>`;
 
+  // a bone's transform = its parent's transform, then its own turn around its joint
+  const boneTr = i => {
+    const p = rig.parts[i], g = geo.parts[i];
+    const own = `translate(${f(p.pivot[0] + g.dx)} ${f(p.pivot[1] + g.dy)}) rotate(${f(g.rot)}) translate(${f(-p.pivot[0])} ${f(-p.pivot[1])})`;
+    return p.parent >= 0 ? boneTr(p.parent) + ' ' + own : own;
+  };
+  const part = (p, i) => `<g transform="${boneTr(i)}">` +
+    `<image xlink:href="${p.dataURL}" href="${p.dataURL}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}"/></g>`;
+  rig.parts.forEach((p, i) => { if (p.layer !== 'front') body.push(part(p, i)); });
   body.push(img(base));
 
   // look-around
@@ -60,6 +69,8 @@ export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, 
     }
   }
 
+  rig.parts.forEach((p, i) => { if (p.layer === 'front') body.push(part(p, i)); });
+
   const tr = `translate(${f(geo.px)} ${f(geo.py)}) rotate(${f(geo.rot)}) scale(${f(geo.sx / 100)} ${f(geo.sy / 100)}) translate(${f(-rig.ax)} ${f(-rig.ay)})`;
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${outW || rig.CW}" height="${outH || rig.CH}" viewBox="0 0 ${rig.CW} ${rig.CH}">` +
     (background ? `<rect width="${rig.CW}" height="${rig.CH}" fill="${background}"/>` : '') +
@@ -67,7 +78,7 @@ export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, 
 }
 
 /** Image with a labeled 10% grid and optional region ellipses — for locating eyes/mouth. */
-export function overlaySVG(img, { eyes = [], mouth = null, outW, crop } = {}) {
+export function overlaySVG(img, { eyes = [], mouth = null, parts = [], outW, crop } = {}) {
   const W = img.width, H = img.height, fs = Math.max(10, W * 0.025);
   const vb = crop ? [crop.x * W, crop.y * H, crop.w * W, crop.h * H] : [0, 0, W, H];
   const k = (outW || vb[2]) / vb[2];
@@ -81,7 +92,16 @@ export function overlaySVG(img, { eyes = [], mouth = null, outW, crop } = {}) {
   const sw = Math.max(1, (crop ? crop.w : 1) * W / 300);
   const ell = (r, color, label) => `<ellipse cx="${r.cx * W}" cy="${r.cy * H}" rx="${r.rx * W}" ry="${r.ry * H}" fill="none" stroke="${color}" stroke-width="${sw * 1.6}"/>` +
     `<text x="${(r.cx + r.rx) * W + 3}" y="${(r.cy - r.ry) * H}" fill="${color}" stroke="none" font-weight="bold">${label}</text>`;
-  const regions = eyes.map((e, i) => ell(e, '#00a8e8', 'eye' + i)).join('') + (mouth ? ell(mouth, '#e8007a', 'mouth') : '');
+  const partSvg = parts.map(p => {
+    const pts = p.polygon.map(([x, y]) => `${x * W},${y * H}`).join(' ');
+    const c = p.kind === 'leg' ? '#2bb24c' : '#7a3cff';
+    return `<polygon points="${pts}" fill="${c}" fill-opacity=".18" stroke="${c}" stroke-width="${sw * 1.4}"/>` +
+      `<circle cx="${p.pivot[0] * W}" cy="${p.pivot[1] * H}" r="${sw * 4}" fill="#fff" stroke="${c}" stroke-width="${sw * 1.4}"/>` +
+      (p.joints || []).map(([x, y]) => `<circle cx="${x * W}" cy="${y * H}" r="${sw * 3}" fill="${c}" stroke="#fff" stroke-width="${sw}"/>`).join('') +
+      (p.joints?.length ? `<polyline points="${[p.pivot, ...p.joints].map(([x, y]) => `${x * W},${y * H}`).join(' ')}" fill="none" stroke="#fff" stroke-width="${sw}" stroke-dasharray="${sw * 3}"/>` : '') +
+      `<text x="${p.pivot[0] * W + sw * 6}" y="${p.pivot[1] * H}" fill="${c}" stroke="none" font-weight="bold">${p.name || p.kind}</text>`;
+  }).join('');
+  const regions = partSvg + eyes.map((e, i) => ell(e, '#00a8e8', 'eye' + i)).join('') + (mouth ? ell(mouth, '#e8007a', 'mouth') : '');
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${Math.round(vb[2] * k)}" height="${Math.round(vb[3] * k)}" viewBox="${vb.join(' ')}">` +
     `<rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="#e9e9ee"/>` +
     `<image xlink:href="${img.dataURL}" href="${img.dataURL}" width="${W}" height="${H}"/>` +

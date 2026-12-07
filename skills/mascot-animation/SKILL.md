@@ -1,6 +1,6 @@
 ---
 name: mascot-animation
-description: Animate a mascot/character image (blink, look around, breathe, sway, bounce, talk, follow the finger) and wire it into an app. Flutter gets a live interactive mascot (mascot_flutter); React, React Native and web get Lottie. Use when the user wants their mascot, logo character or avatar to move, blink, idle, react or talk, or asks for a Lottie/Rive-style mascot animation from a PNG/JPG.
+description: Animate a mascot/character image (blink, look around, breathe, sway, bounce, talk, follow the finger, wave, cheer, walk, run, dance) and wire it into an app. Flutter gets a live interactive mascot (mascot_flutter); React, React Native and web get Lottie. Use when the user wants their mascot, logo character or avatar to move, blink, idle, react or talk, or asks for a Lottie/Rive-style mascot animation from a PNG/JPG.
 ---
 
 # Mascot animation from a single image
@@ -16,13 +16,21 @@ The `mascot` MCP server rigs one mascot image automatically. You do the "seeing"
    - The mouth ellipse is centered on the mouth line and a bit wider than it (rx ≈ 0.55× mouth width, ry ≈ 0.6× rx).
    - Skip the mouth if there is none and nobody asked for talking.
 4. **`mascot_preview_regions`**. Check both returned images. The second is a zoom with a fine 0.02 grid. Adjust and repeat until each ellipse hugs its feature. `pupil_found: true` means look-around moves only the pupil (best); if false, the whole eye content shifts slightly.
-5. **`mascot_animate`** with the regions and `output_dir` (the app's asset folder, e.g. `assets/mascot`):
+5. **Arms and legs (optional, for wave / cheer / walk / run / dance).** For each limb, pass a part to **`mascot_preview_parts`**:
+   - `name`, `kind` (`arm` | `leg` | `other`), `side` (`left` | `right` as seen in the image), and `layer` (`behind` is the usual choice; use `front` when the limb overlaps the body).
+   - `pivot`: the joint, i.e. the shoulder or hip, where the limb meets the body.
+   - `joints` (strongly recommended for arms): `[elbow, wrist]` on the limb's center line. Put the wrist where the hand or cuff starts. The arm then bends at the elbow and the hand waves at the wrist, instead of swinging as one stiff stick. Joints snap to the limb's center, and every joint gets a round cap so it stays closed when bent. A leg may take `[knee]`.
+   - `polygon`: 6 to 14 points around the limb. Start at the joint and include the hand or shoe. Cut-outs grow into same-colored pixels on their own, so a polygon that is slightly loose is fine. Don't let it cover the body.
+   - Check the returned images. The overlay shows the polygons. The sheet shows the limbs removed (holes should be filled), then rest, cheer and run. On jointed arms, check that the elbow looks closed and that the whole hand moves with the last bone. Fix any part that drags along a piece of body, or that leaves a bit of arm behind.
+   - Mirror the right-side limbs from the left ones (x' = 1 − x) when the mascot is symmetric.
+6. **`mascot_animate`** with the regions and `output_dir` (the app's asset folder, e.g. `assets/mascot`):
    - Default `formats` are `["lottie","mascot","html"]`. `mascot` writes `<name>.mascot.json`, the live rig for Flutter.
    - For Flutter use `max_size: 768` for crisp phones.
-   - `clips` (for Lottie) are presets `idle`, `talking`, `happy`, `listening`, `blink`, or `animations: [...]` from `blink, look, breath, sway, bounce, talk`, with `intensity` and `loop_seconds`.
+   - Pass the same `parts` you checked in step 5.
+   - `clips` (for Lottie) are presets `idle`, `talking`, `happy`, `listening`, `blink`, and with parts `wave`, `cheer`, `walk`, `run`, `dance` (`wave_side` picks the hand). You can also use `animations: [...]` from `blink, look, breath, sway, bounce, talk`, with `intensity` and `loop_seconds`.
    - Add `"sprite"` only for game engines (Unity, Godot).
-6. **Check the key-frame sheet** (one row per clip, the first column is rest). If the lid color is off, pass `lid_color` on that eye. If closed eyes still show the old outline, enlarge that eye ellipse a little. If the user has drawings with closed eyes or an open mouth, pass `eyes_closed_image` / `mouth_open_image`.
-7. **Integrate** it into the user's stack (below) and tell them which files you created.
+7. **Check the key-frame sheet** (one row per clip, the first column is rest). If the lid color is off, pass `lid_color` on that eye. If closed eyes still show the old outline, enlarge that eye ellipse a little. If the user has drawings with closed eyes or an open mouth, pass `eyes_closed_image` / `mouth_open_image`.
+8. **Integrate** it into the user's stack (below) and tell them which files you created.
 
 ## Flutter: live mascot (preferred)
 
@@ -47,8 +55,17 @@ mascot.lookAt(Offset(dx, dy));  // -1..1, e.g. toward a highlighted button; masc
 mascot.speaking = true;         // simulated talking while TTS plays
 mascot.talkLevel = amplitude;   // real lip movement from mic/TTS amplitude 0..1 (null = off)
 mascot.sleepy = true;           // idle for a long time / night mode
+// with arm/leg parts:
+mascot.wave();                  // greet (side: 'left'|'right'), back to idle after ~2.4 s
+mascot.cheer();                 // both arms up, little hops
+mascot.walk(); mascot.run(); mascot.dance(); mascot.stop();   // looping, crossfaded
+mascot.play(MascotAction.run, duration: Duration(seconds: 3));
 ```
-Give `MascotView` a bounded size (`SizedBox(width: 180, height: 220, child: MascotView(...))`). Hook reactions into real app events (correct answer leads to `happy()`, loading leads to `speaking`, inactivity leads to `sleepy`).
+Give `MascotView` a bounded size (`SizedBox(width: 180, height: 220, child: MascotView(...))`). Hook reactions into real app events:
+- a correct answer triggers `happy()` or `cheer()`;
+- opening a screen triggers `wave()`;
+- loading triggers `run()` or `speaking`;
+- inactivity triggers `sleepy`.
 
 ## React / React Native / web: Lottie
 

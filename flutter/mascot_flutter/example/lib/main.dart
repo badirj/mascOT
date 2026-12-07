@@ -73,6 +73,26 @@ class _DemoPageState extends State<DemoPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton(onPressed: () => mascot.wave(), child: const Text('El salla')),
+                FilledButton(onPressed: () => mascot.cheer(), child: const Text('Tezahürat')),
+                for (final (label, action) in const [
+                  ('Yürü', MascotAction.walk),
+                  ('Koş', MascotAction.run),
+                  ('Dans', MascotAction.dance),
+                ])
+                  FilledButton(
+                    onPressed: () => setState(() =>
+                        mascot.action == action ? mascot.stop() : mascot.play(action)),
+                    child: Text(mascot.action == action ? 'Dur' : label),
+                  ),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Row(

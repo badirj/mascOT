@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import 'limbs.dart';
+
 /// The animated values the painter draws. All are small, unitless amounts.
 class MascotPose {
   double blink = 0; // 0 open .. 1 closed
@@ -12,6 +14,13 @@ class MascotPose {
   double squash = 0; // + squash, - stretch
   double jump = 0; // lift as a fraction of image height
   double talk = 0; // 0 closed .. 1 open
+
+  /// Limb motion: blends from [prevAction] to [action] as [actionBlend] goes 0 -> 1.
+  MascotAction action = MascotAction.idle;
+  MascotAction prevAction = MascotAction.idle;
+  double actionBlend = 1;
+  double time = 0; // seconds, drives limb cycles
+  String waveSide = 'right';
 }
 
 double _smooth(double a, double b, double x) {
@@ -73,6 +82,9 @@ class MascotController extends ChangeNotifier {
   bool _sleepy = false;
   double _sleepiness = 0;
 
+  // limb action
+  double _actionUntil = double.infinity;
+
   // ---------- public API ----------
 
   /// Blink now.
@@ -115,11 +127,48 @@ class MascotController extends ChangeNotifier {
   set sleepy(bool v) => _sleepy = v;
   bool get sleepy => _sleepy;
 
+  /// Start a limb motion (needs a mascot rigged with arm / leg parts).
+  /// With [duration] it returns to idle afterwards; otherwise it loops until
+  /// [stop] or another action.
+  void play(MascotAction action, {Duration? duration}) {
+    if (action != pose.action) {
+      pose.prevAction = pose.action;
+      pose.action = action;
+      pose.actionBlend = 0;
+    }
+    _actionUntil = duration == null ? double.infinity : _t + duration.inMicroseconds / 1e6;
+  }
+
+  /// Wave with one hand ('left' or 'right' as seen in the image).
+  void wave({String side = 'right', Duration duration = const Duration(milliseconds: 2400)}) {
+    pose.waveSide = side;
+    play(MascotAction.wave, duration: duration);
+  }
+
+  /// Both arms up with little hops.
+  void cheer({Duration duration = const Duration(milliseconds: 2000)}) {
+    play(MascotAction.cheer, duration: duration);
+    blink();
+  }
+
+  /// Loop a run / walk / dance until [stop].
+  void run() => play(MascotAction.run);
+  void walk() => play(MascotAction.walk);
+  void dance() => play(MascotAction.dance);
+
+  /// Back to idle.
+  void stop() => play(MascotAction.idle);
+
+  MascotAction get action => pose.action;
+
   // ---------- frame update (called by MascotView every tick) ----------
 
   void update(double dt) {
     _t += dt;
     final t = _t;
+    pose.time = t;
+    if (t > _actionUntil && pose.action != MascotAction.idle) play(MascotAction.idle);
+    pose.actionBlend = math.min(1, pose.actionBlend + dt / 0.3);
     _sleepiness += ((_sleepy ? 1.0 : 0.0) - _sleepiness) * (1 - math.exp(-dt * 2.5));
 
     // breathing & sway (slower when sleepy)
@@ -202,6 +251,14 @@ class MascotController extends ChangeNotifier {
         }
       }
     }
+
+    // body motion of the current limb action, crossfaded from the previous one
+    final w = _smooth(0, 1, pose.actionBlend);
+    final (j0, s0, q0) = limbBodyPose(pose.prevAction, t);
+    final (j1, s1, q1) = limbBodyPose(pose.action, t);
+    pose.jump += j0 + (j1 - j0) * w;
+    pose.sway += s0 + (s1 - s0) * w;
+    pose.squash += q0 + (q1 - q0) * w;
 
     notifyListeners();
   }

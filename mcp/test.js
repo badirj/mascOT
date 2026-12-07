@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import sharp from 'sharp';
 import fs from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,5 +57,16 @@ await save(await client.callTool({
     formats: ['lottie', 'mascot', 'sprite', 'html'], sprite_frame_size: 128,
   },
 }), 'keyframes_from_tool.png');
+
+// limbs: the brain example rig (jointed arms) through the parts tool, then one limb clip
+const brain = path.join(root, 'examples', 'brain', 'brain.png');
+if (existsSync(brain)) {
+  const rig = JSON.parse(readFileSync(path.join(root, 'examples', 'brain', 'rig.json'), 'utf8'));
+  await save(await client.callTool({ name: 'mascot_preview_parts', arguments: { image_path: brain, parts: rig.parts, eyes: rig.eyes, mouth: rig.mouth } }), 'parts.png');
+  await save(await client.callTool({
+    name: 'mascot_animate',
+    arguments: { image_path: brain, ...rig, output_dir: out, name: 'brain_test', max_size: 320, clips: [{ preset: 'wave' }], formats: ['lottie', 'mascot'] },
+  }), 'brain_wave_keyframes.png');
+}
 
 await client.close();

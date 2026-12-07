@@ -40,6 +40,46 @@ class MascotEye {
   final double shadeRadius;
 }
 
+/// A cut-out limb (arm, leg, ...) drawn separately so it can swing.
+class MascotPart {
+  const MascotPart({
+    required this.name,
+    required this.kind,
+    required this.side,
+    required this.front,
+    required this.origin,
+    required this.pivot,
+    required this.image,
+    this.parent = -1,
+    this.bone = 0,
+    this.bones = 1,
+  });
+
+  final String name;
+
+  /// Index of the parent bone in [MascotData.parts] (-1 = hangs from the body).
+  final int parent;
+
+  /// Position in its limb chain (0 shoulder/hip, 1 elbow/knee, 2 wrist) and chain length.
+  final int bone, bones;
+
+  /// 'arm', 'leg' or 'other'.
+  final String kind;
+
+  /// 'left' or 'right' as seen in the image.
+  final String side;
+
+  /// Drawn over the body instead of behind it.
+  final bool front;
+
+  /// Top-left of [image] in mascot image pixels.
+  final Offset origin;
+
+  /// Joint the part rotates around, in mascot image pixels.
+  final Offset pivot;
+  final ui.Image image;
+}
+
 Color _hex(String? s, Color fallback) {
   if (s == null || s.length < 7) return fallback;
   return Color(int.parse(s.substring(1, 7), radix: 16) | 0xFF000000);
@@ -67,6 +107,7 @@ class MascotData {
     required this.lash,
     required this.mouthColor,
     required this.tongue,
+    required this.parts,
   });
 
   final String name;
@@ -84,6 +125,9 @@ class MascotData {
   final List<MascotEye> eyes;
   final MascotEllipse? mouth;
   final Color lash, mouthColor, tongue;
+
+  /// Cut-out limbs; empty when the mascot was rigged without parts.
+  final List<MascotPart> parts;
 
   double get width => image.width.toDouble();
   double get height => image.height.toDouble();
@@ -126,6 +170,27 @@ class MascotData {
     final eyesImg = eyesClosed != null ? images[k++] : null;
     final mouthImg = mouthOpen != null ? images[k++] : null;
 
+    final rawParts = (j['parts'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final partImages = await Future.wait([for (final p in rawParts) _decode(p['png'] as String)]);
+    final parts = <MascotPart>[
+      for (var i = 0; i < rawParts.length; i++)
+        MascotPart(
+          name: (rawParts[i]['name'] as String?) ?? 'part$i',
+          kind: (rawParts[i]['kind'] as String?) ?? 'other',
+          side: (rawParts[i]['side'] as String?) ?? 'left',
+          front: rawParts[i]['layer'] == 'front',
+          origin: Offset((rawParts[i]['x'] as num).toDouble(), (rawParts[i]['y'] as num).toDouble()),
+          pivot: Offset(
+            ((rawParts[i]['pivot'] as List)[0] as num).toDouble(),
+            ((rawParts[i]['pivot'] as List)[1] as num).toDouble(),
+          ),
+          image: partImages[i],
+          parent: (rawParts[i]['parent'] as num?)?.toInt() ?? -1,
+          bone: (rawParts[i]['bone'] as num?)?.toInt() ?? 0,
+          bones: (rawParts[i]['bones'] as num?)?.toInt() ?? 1,
+        ),
+    ];
+
     final eyes = <MascotEye>[];
     for (final raw in (j['eyes'] as List? ?? const [])) {
       final e = raw as Map<String, dynamic>;
@@ -154,6 +219,7 @@ class MascotData {
       lash: _hex(style['lash'] as String?, const Color(0xFF2A1A1A)),
       mouthColor: _hex(style['mouth'] as String?, const Color(0xFF3B0D14)),
       tongue: _hex(style['tongue'] as String?, const Color(0xFFDB6170)),
+      parts: parts,
     );
   }
 }

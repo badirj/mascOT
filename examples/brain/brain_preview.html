@@ -4,6 +4,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
 <body><script>
 // Open through a local server (e.g. "npx serve" or "python -m http.server") so the JSON files can load.
-[{name:"idle",src:"brain_idle.json"},{name:"talking",src:"brain_talking.json"},{name:"happy",src:"brain_happy.json"}].forEach(c=>{const d=document.createElement('section');d.className='c';d.innerHTML='<div></div><b>'+c.name+'</b>';document.body.append(d);
+[{name:"idle",src:"brain_idle.json"},{name:"talking",src:"brain_talking.json"},{name:"wave",src:"brain_wave.json"},{name:"cheer",src:"brain_cheer.json"},{name:"run",src:"brain_run.json"},{name:"walk",src:"brain_walk.json"},{name:"dance",src:"brain_dance.json"},{name:"happy",src:"brain_happy.json"}].forEach(c=>{const d=document.createElement('section');d.className='c';d.innerHTML='<div></div><b>'+c.name+'</b>';document.body.append(d);
 lottie.loadAnimation({container:d.firstChild,renderer:'svg',loop:true,autoplay:true,path:c.src});});
 </script>

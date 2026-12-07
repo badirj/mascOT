@@ -12,6 +12,8 @@ export const DEFAULT_PARAMS = {
   talk: { on: false, amount: 1 },
   lash: '#2a1a1a',
   mouthColor: '#3b0d14',
+  action: 'idle',      // limb motion for cut-out arms / legs (see core/limbs.js)
+  waveSide: 'right',
 };
 
 export function mergeParams(p = {}) {
@@ -67,7 +69,7 @@ export function createAnimator(params) {
 
   function sample(time) {
     const t = ((time % L) + L) % L;
-    const s = { blink: 0, look: [0, 0], breath: 0, sway: 0, squash: 0, jump: 0, talk: 0 };
+    const s = { blink: 0, look: [0, 0], breath: 0, sway: 0, squash: 0, jump: 0, talk: 0, t, loop: L, action: P.action, waveSide: P.waveSide };
 
     if (P.blink.on) {
       for (const t0 of blinks) {
