@@ -1,51 +1,64 @@
 ---
 name: mascot-animation
-description: Animate a mascot/character image (blink, look around, breathe, sway, bounce, talk) and wire it into an app as Lottie — Flutter, React, React Native or web. Use when the user wants their mascot, logo character or avatar to move, blink, idle or talk, or asks for a Lottie/Rive-style mascot animation from a PNG/JPG.
+description: Animate a mascot/character image (blink, look around, breathe, sway, bounce, talk, follow the finger) and wire it into an app. Flutter gets a live interactive mascot (mascot_flutter); React, React Native and web get Lottie. Use when the user wants their mascot, logo character or avatar to move, blink, idle, react or talk, or asks for a Lottie/Rive-style mascot animation from a PNG/JPG.
 ---
 
 # Mascot animation from a single image
 
-The `mascot` MCP server turns one mascot image into seamlessly looping Lottie files. You do the "seeing" (where the eyes and mouth are); the tools do the animation.
+The `mascot` MCP server rigs one mascot image automatically. You do the "seeing" (where the eyes and mouth are); the tools do the animation. There's no manual animation work, and no Rive or After Effects.
 
 ## Workflow
 
-1. **Find the image.** Ask for it or locate it in the project (e.g. `assets/`). Use an absolute path. Transparent PNG works best.
+1. **Find the image.** Ask for it or locate it in the project (e.g. `assets/`). Use an absolute path. Transparent PNG is best; a flat white background is removed automatically.
 2. **`mascot_inspect`** with `image_path`. You get the image back with a labeled 0.1 grid.
 3. **Estimate regions** in normalized 0..1 coordinates (`cx, cy, rx, ry`; y = 0 is the top):
-   - One ellipse per eye, wrapping the **whole eye including its outline**. The eyelid fills exactly this area.
-   - The mouth ellipse wraps the mouth line with a bit of room to open (about 1.2× the mouth width, ~2× its stroke height).
-   - Skip the mouth if the mascot has none and nobody asked for talking.
-4. **`mascot_preview_regions`** and look at the result. Adjust and repeat until every ellipse sits tightly on its feature. This step matters most for quality, so don't skip it.
-5. **`mascot_animate`** with the regions, `output_dir` (the app's asset folder, e.g. `assets/mascot`), and `clips`:
-   - presets: `idle` (blink, glance, breathe, sway), `talking` (idle and mouth), `happy` (bounce, squash), `listening`, `blink`
-   - or `animations: [...]` from `blink, look, breath, sway, bounce, talk`; `intensity` 0.2–3; `loop_seconds`
-   - Add `"sprite"` to `formats` only when the target can't play Lottie (games, Unity, Godot).
-6. **Check the returned key-frame sheet** (one row per clip, the first column is rest). If the eyelid color is off, pass `lid_color` on that eye. If closed eyes still show the old outline, enlarge that eye's ellipse slightly. If the user has drawings with closed eyes or an open mouth, pass `eyes_closed_image` / `mouth_open_image` for nicer results.
+   - One ellipse per eye, wrapping the **whole eyeball including its dark outline ring** (inside glasses, if any). The eyelid fills exactly this area.
+   - The mouth ellipse is centered on the mouth line and a bit wider than it (rx ≈ 0.55× mouth width, ry ≈ 0.6× rx).
+   - Skip the mouth if there is none and nobody asked for talking.
+4. **`mascot_preview_regions`**. Check both returned images. The second is a zoom with a fine 0.02 grid. Adjust and repeat until each ellipse hugs its feature. `pupil_found: true` means look-around moves only the pupil (best); if false, the whole eye content shifts slightly.
+5. **`mascot_animate`** with the regions and `output_dir` (the app's asset folder, e.g. `assets/mascot`):
+   - Default `formats` are `["lottie","mascot","html"]`. `mascot` writes `<name>.mascot.json`, the live rig for Flutter.
+   - For Flutter use `max_size: 768` for crisp phones.
+   - `clips` (for Lottie) are presets `idle`, `talking`, `happy`, `listening`, `blink`, or `animations: [...]` from `blink, look, breath, sway, bounce, talk`, with `intensity` and `loop_seconds`.
+   - Add `"sprite"` only for game engines (Unity, Godot).
+6. **Check the key-frame sheet** (one row per clip, the first column is rest). If the lid color is off, pass `lid_color` on that eye. If closed eyes still show the old outline, enlarge that eye ellipse a little. If the user has drawings with closed eyes or an open mouth, pass `eyes_closed_image` / `mouth_open_image`.
 7. **Integrate** it into the user's stack (below) and tell them which files you created.
 
-## Integration
+## Flutter: live mascot (preferred)
 
-**Flutter**: `flutter pub add lottie`, add the folder under `flutter: assets:` in pubspec.yaml:
+pubspec.yaml:
+```yaml
+dependencies:
+  mascot_flutter:
+    git: { url: https://github.com/badirj/mascOT, path: flutter/mascot_flutter }
+flutter:
+  assets:
+    - assets/mascot/<name>.mascot.json
+```
 ```dart
-import 'package:lottie/lottie.dart';
-Lottie.asset('assets/mascot/mascot_idle.json', width: 180, repeat: true)
+import 'package:mascot_flutter/mascot_flutter.dart';
+
+final mascot = MascotController();             // keep in State, dispose() it
+MascotView(asset: 'assets/mascot/<name>.mascot.json', controller: mascot, followPointer: true, onTap: mascot.happy)
+
+mascot.happy();                 // hop (success, reward, correct answer)
+mascot.blink();
+mascot.lookAt(Offset(dx, dy));  // -1..1, e.g. toward a highlighted button; mascot.clearLook()
+mascot.speaking = true;         // simulated talking while TTS plays
+mascot.talkLevel = amplitude;   // real lip movement from mic/TTS amplitude 0..1 (null = off)
+mascot.sleepy = true;           // idle for a long time / night mode
 ```
-Switch clips by state (e.g. `isSpeaking ? 'mascot_talking.json' : 'mascot_idle.json'`), and wrap in `AnimatedSwitcher` for a soft change.
+Give `MascotView` a bounded size (`SizedBox(width: 180, height: 220, child: MascotView(...))`). Hook reactions into real app events (correct answer leads to `happy()`, loading leads to `speaking`, inactivity leads to `sleepy`).
 
-**React / Next.js**: `npm i lottie-react`
-```tsx
-import Lottie from 'lottie-react';
-import idle from './mascot/mascot_idle.json';
-<Lottie animationData={idle} loop style={{ width: 180 }} />
-```
+## React / React Native / web: Lottie
 
-**React Native / Expo**: `npm i lottie-react-native`, then `<LottieView source={require('./mascot/mascot_idle.json')} autoPlay loop style={{width:180,height:180}} />`
+- **React**: `npm i lottie-react`, then `<Lottie animationData={idle} loop style={{ width: 180 }} />`
+- **React Native**: `npm i lottie-react-native`, then `<LottieView source={require('./mascot/mascot_idle.json')} autoPlay loop />`
+- **Web**: lottie-web `lottie.loadAnimation({ container, path, loop: true, autoplay: true, renderer: 'svg' })`
 
-**Plain web**: lottie-web, `lottie.loadAnimation({ container, path: 'mascot_idle.json', loop: true, autoplay: true, renderer: 'svg' })`.
+Switch clips by state (talking while audio plays, otherwise idle). Lottie can also be used in Flutter (`lottie` package) when interactivity isn't needed.
 
 ## Notes
 
-- Files are self-contained: the image is embedded as base64. `max_size` (default 512) controls the weight, usually 60–150 KB per clip.
-- Talking is a loop, not lip-sync. Play the `talking` clip while TTS or audio is playing, and `idle` otherwise.
-- Works best on cartoon/flat mascots. On photos or heavily shaded 3D renders, drawn eyelids can look flat; ask for an eyes-closed version of the image.
-- Rive (`.riv`) is not generated. Lottie covers the same runtimes (Flutter, RN, web).
+- Works best on cartoon / stylized mascots, including glossy 3D-render styles. On photos, drawn eyelids can look flat; ask for an eyes-closed version.
+- Rive (`.riv`) is not generated. The Flutter runtime covers what Rive's state machines are typically used for (reactions, gaze, talking).

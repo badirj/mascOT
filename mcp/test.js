@@ -53,7 +53,7 @@ await save(await client.callTool({
   arguments: {
     image_path: imgPath, eyes, mouth, output_dir: out, name: 'demo',
     clips: [{ name: 'idle', preset: 'idle' }, { name: 'talking', preset: 'talking' }, { name: 'happy', preset: 'happy' }],
-    formats: ['lottie', 'sprite', 'html'], sprite_frame_size: 128,
+    formats: ['lottie', 'mascot', 'sprite', 'html'], sprite_frame_size: 128,
   },
 }), 'keyframes_from_tool.png');
 

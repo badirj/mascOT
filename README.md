@@ -17,11 +17,30 @@ Ajan görseli inceler, gözleri ve ağzı kendisi bulur, önizlemeyle kontrol ed
 | `blink` | sadece göz kırpma |
 
 Çıktılar:
+- **`.mascot.json` + `mascot_flutter` paketi (canlı maskot):** Sabit bir döngü değil. Maskot rastgele göz kırpar, etrafa bakar, parmağı gözleriyle takip eder, mikrofon/TTS ses seviyesiyle ağzını oynatır, kodla `happy()`, `bounce()` ve `sleepy` gibi tepkiler verir. Rive'ın state machine'le yaptığı işi, tek PNG'den ve elle hiçbir çalışma yapmadan yapar. Ayrıntılar: [flutter/mascot_flutter](flutter/mascot_flutter/README.md)
 - **Lottie `.json`**: Flutter `lottie`, React `lottie-react`, React Native `lottie-react-native` ve web `lottie-web` ile çalışır. Görsel içine gömülü olduğu için tek dosya, ~60–150 KB.
 - **Sprite sheet** (opsiyonel): Unity, Godot ve oyunlar için.
 - **HTML önizleme**
 
 Tüm klipler kusursuz döngü yapar.
+
+## Görüntüleyici
+
+[web/viewer.html](web/viewer.html): Lottie `.json`, `.mascot.json` ya da Rive `.riv` dosyasını sürükle bırak, hemen oynasın. Kare kaydırıcı, hız ve arka plan seçimi var. Lottie'de görsellerin dosyaya gömülü olup olmadığını (eksiksiz mi) da gösterir. Çalıştırmak için `npm run web` komutunu kullan ve http://localhost:5173/web/viewer.html adresini aç.
+
+## Flutter'da canlı maskot
+
+```dart
+final mascot = MascotController();
+MascotView(asset: 'assets/mascot/brain.mascot.json', controller: mascot, followPointer: true, onTap: mascot.happy)
+
+mascot.happy();            // zıpla
+mascot.talkLevel = 0.7;    // ses seviyesiyle konuş
+mascot.lookAt(const Offset(1, 0));
+mascot.sleepy = true;
+```
+
+Örnek uygulama [flutter/mascot_flutter/example](flutter/mascot_flutter/example/lib/main.dart) klasöründe. İçinde beyin maskotu, butonlar ve ses seviyesi slider'ı var.
 
 ## Kurulum
 
@@ -83,6 +102,8 @@ npm test
 
 - `core/animator.js`: döngülü animasyon eğrileri (editör ve MCP ortak kullanır)
 - `mcp/`: MCP sunucusu, Lottie yazıcı, SVG render
+- `flutter/mascot_flutter/`: canlı maskot paketi ve örnek uygulama
+- `examples/brain/`: beyin maskotu, üretilmiş Lottie ve `.mascot.json` dosyaları
 - `skills/mascot-animation/`: ajan için iş akışı ve Flutter/React entegrasyonu
 - `.claude-plugin/`, `.mcp.json`: Claude Code plugin tanımı
 - `web/`: elle kullanım için editör

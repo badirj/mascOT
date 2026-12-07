@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { loadImage, autoLid, svgToPng } from './image.js';
+import { loadImage, autoLid, analyzeEye, svgToPng } from './image.js';
+import { averageHex, hexDistance } from './color.js';
 import { buildRig, bakeClip, clipParams } from './rig.js';
 import { buildLottie } from './lottie.js';
 import { frameSVG, overlaySVG } from './svg.js';
@@ -15,7 +16,35 @@ export async function inspect(imagePath, previewWidth = 640) {
 export async function previewRegions(imagePath, regions, previewWidth = 640) {
   const img = await loadImage(imagePath, 1024);
   const png = await svgToPng(overlaySVG(img, { ...regions, outW: Math.min(previewWidth, img.width * 2) }));
-  return { png };
+  const crop = regionsCrop(regions);
+  const zoom = crop ? await svgToPng(overlaySVG(img, { ...regions, crop, outW: 720 })) : null;
+  const eyes = prepareEyes(img, regions.eyes);
+  return { png, zoom, eyes: eyes.map(e => ({ lid: e.lid, pupil_found: !!e.pupil, sclera: e.sclera })) };
+}
+
+/** Lid colors (auto, unified when similar), pupil + sclera detection. */
+export function prepareEyes(base, eyes = [], lookMode = 'auto') {
+  const out = eyes.slice(0, 4).map(e => {
+    const a = lookMode === 'whole' ? null : analyzeEye(base, e);
+    return { ...e, lid: e.lid_color || autoLid(base, e), pupil: a?.pupil || null, sclera: a?.sclera || null, lidAuto: !e.lid_color };
+  });
+  const auto = out.filter(e => e.lidAuto);
+  if (auto.length > 1 && auto.every(e => hexDistance(e.lid, auto[0].lid) < 0.18)) {
+    const avg = averageHex(auto.map(e => e.lid));
+    auto.forEach(e => (e.lid = avg));
+  }
+  return out;
+}
+
+/** Zoomed crop (normalized) around all regions, with some margin. */
+function regionsCrop(regions) {
+  const all = [...(regions.eyes || []), ...(regions.mouth ? [regions.mouth] : [])];
+  if (!all.length) return null;
+  let x0 = Math.min(...all.map(r => r.cx - r.rx)), x1 = Math.max(...all.map(r => r.cx + r.rx));
+  let y0 = Math.min(...all.map(r => r.cy - r.ry)), y1 = Math.max(...all.map(r => r.cy + r.ry));
+  const m = Math.max(x1 - x0, y1 - y0) * 0.25;
+  x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(1, x1 + m); y1 = Math.min(1, y1 + m);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 const slug = s => String(s || 'clip').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'clip';
@@ -31,18 +60,21 @@ export async function animate(opts) {
   const eyesAlt = opts.eyes_closed_image ? await loadImage(opts.eyes_closed_image, 0, size) : null;
   const mouthAlt = opts.mouth_open_image ? await loadImage(opts.mouth_open_image, 0, size) : null;
 
-  const regions = {
-    eyes: (opts.eyes || []).slice(0, 4).map(e => ({ ...e, lid: e.lid_color || autoLid(base, e) })),
-    mouth: opts.mouth || null,
-  };
+  const regions = { eyes: prepareEyes(base, opts.eyes, opts.look_mode), mouth: opts.mouth || null };
   const lash = opts.lash_color || '#2a1a1a', mouthColor = opts.mouth_color || '#3b0d14';
   const rig = buildRig(base, regions, { alt: { eyes: !!eyesAlt, mouth: !!mouthAlt } });
-  const formats = new Set(opts.formats || ['lottie', 'html']);
+  const formats = new Set(opts.formats || ['lottie', 'mascot', 'html']);
   const clips = opts.clips?.length ? opts.clips : [{ name: 'idle', preset: 'idle' }];
   const outDir = path.resolve(opts.output_dir);
   await fs.mkdir(outDir, { recursive: true });
   const prefix = slug(opts.name || 'mascot');
   const media = { base: base.dataURL, eyesAlt: eyesAlt?.dataURL, mouthAlt: mouthAlt?.dataURL, lash, mouthColor };
+
+  let runtimeFile = null;
+  if (formats.has('mascot')) {
+    runtimeFile = path.join(outDir, `${prefix}.mascot.json`);
+    await fs.writeFile(runtimeFile, JSON.stringify(runtimeDoc(prefix, rig, base, eyesAlt, mouthAlt, { lash, mouthColor })));
+  }
 
   const results = [], sheetRows = [];
   for (const c of clips) {
@@ -103,7 +135,31 @@ export async function animate(opts) {
   const sheetPath = path.join(outDir, `${prefix}_keyframes.png`);
   await fs.writeFile(sheetPath, sheet);
 
-  return { results, sheet, sheetPath, regions, image: { width: base.width, height: base.height } };
+  return { results, sheet, sheetPath, runtimeFile, regions, image: { width: base.width, height: base.height } };
+}
+
+/**
+ * The live-runtime document (".mascot.json") read by the Flutter / web players.
+ * All geometry is in pixels of the embedded image; the player animates it procedurally.
+ */
+function runtimeDoc(name, rig, base, eyesAlt, mouthAlt, style) {
+  const b64 = im => im && im.png.toString('base64');
+  const r = v => Math.round(v * 100) / 100;
+  const ell = e => e && { cx: r(e.cx), cy: r(e.cy), rx: r(e.rx), ry: r(e.ry) };
+  return {
+    format: 'mascot', version: 1, name,
+    image: { width: rig.W, height: rig.H, png: b64(base) },
+    eyesClosed: eyesAlt ? { png: b64(eyesAlt) } : null,
+    mouthOpen: mouthAlt ? { png: b64(mouthAlt) } : null,
+    canvas: { width: rig.CW, height: rig.CH, padX: r(rig.padX), padY: r(rig.padY) },
+    anchor: { x: r(rig.ax), y: r(rig.ay) }, span: r(rig.span),
+    eyes: rig.eyes.map(e => ({
+      ...ell(e), lid: e.lid, sclera: e.sclera, pupil: ell(e.pupil),
+      shadeCenter: e.shadeCenter.map(r), shadeRadius: r(e.shadeRadius),
+    })),
+    mouth: ell(rig.mouth),
+    style: { lash: style.lash, mouth: style.mouthColor, tongue: '#db6170' },
+  };
 }
 
 function previewHTML(prefix, results) {

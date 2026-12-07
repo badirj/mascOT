@@ -1,32 +1,51 @@
 // Renders one frame of the rig as SVG (mirrors the Lottie layer stack),
 // plus helper overlays (grid, region outlines) for the agent to check its work.
+import { sphereStops } from './color.js';
+
 const f = v => Math.round(v * 100) / 100;
 
 export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, outW, outH, background }) {
   const defs = [], body = [];
   const img = (href, extra = '') => `<image xlink:href="${href}" href="${href}" width="${rig.W}" height="${rig.H}" ${extra}/>`;
   const ell = (cx, cy, rx, ry, attrs) => `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(Math.max(0, rx))}" ry="${f(Math.max(0, ry))}" ${attrs}/>`;
+  const grad = (id, e, hex) => `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(e.shadeCenter[0])}" cy="${f(e.shadeCenter[1])}" r="${f(e.shadeRadius)}">` +
+    sphereStops(hex).map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('') + `</radialGradient>`;
 
   body.push(img(base));
 
+  // look-around
   rig.eyes.forEach((e, i) => {
     defs.push(`<clipPath id="eye${i}">${ell(e.cx, e.cy, e.rx * 1.06, e.ry * 1.06, '')}</clipPath>`);
-    defs.push(`<clipPath id="eyeIn${i}">${ell(e.cx, e.cy, e.rx * 0.78, e.ry * 0.78, '')}</clipPath>`);
     const g = geo.eyes[i];
-    if (g.look[0] || g.look[1]) body.push(`<g clip-path="url(#eyeIn${i})">${img(base, `x="${f(g.look[0])}" y="${f(g.look[1])}"`)}</g>`);
+    if (e.pupil) {
+      defs.push(grad(`scl${i}`, e, e.sclera));
+      defs.push(`<clipPath id="pup${i}">${ell(e.pupil.cx, e.pupil.cy, e.pupil.rx * 1.12, e.pupil.ry * 1.12, '')}</clipPath>`);
+      if (g.look[0] || g.look[1]) {
+        body.push(ell(e.cx, e.cy, e.rx * 0.8, e.ry * 0.8, `fill="url(#scl${i})"`));
+        body.push(`<g transform="translate(${f(g.look[0])} ${f(g.look[1])})"><g clip-path="url(#pup${i})">${img(base)}</g></g>`);
+      }
+    } else {
+      defs.push(`<clipPath id="eyeIn${i}">${ell(e.cx, e.cy, e.rx * 0.78, e.ry * 0.78, '')}</clipPath>`);
+      if (g.look[0] || g.look[1]) body.push(`<g clip-path="url(#eyeIn${i})">${img(base, `x="${f(g.look[0])}" y="${f(g.look[1])}"`)}</g>`);
+    }
   });
+
+  // eyelids
   rig.eyes.forEach((e, i) => {
     const g = geo.eyes[i];
     if (eyesAlt) {
       if (geo.eyesAltOp > 0) body.push(`<g clip-path="url(#eye${i})">${img(eyesAlt)}</g>`);
       return;
     }
+    if (g.lashOp <= 0 && g.upper[1] + g.upperSize[1] / 2 < e.cy - e.ry * 1.06) return;
+    defs.push(grad(`lid${i}`, e, e.lid));
     const sw = Math.max(1.5, 0.12 * e.ry);
     body.push(`<g clip-path="url(#eye${i})">` +
-      ell(g.lower[0], g.lower[1], g.lowerSize[0] / 2, g.lowerSize[1] / 2, `fill="${e.lid}"`) +
-      ell(g.upper[0], g.upper[1], g.upperSize[0] / 2, g.upperSize[1] / 2, `fill="${e.lid}" stroke="${lash}" stroke-width="${f(sw)}" stroke-opacity="${f(g.lashOp / 100)}"`) +
+      ell(g.lower[0], g.lower[1], g.lowerSize[0] / 2, g.lowerSize[1] / 2, `fill="url(#lid${i})"`) +
+      ell(g.upper[0], g.upper[1], g.upperSize[0] / 2, g.upperSize[1] / 2, `fill="url(#lid${i})" stroke="${lash}" stroke-width="${f(sw)}" stroke-opacity="${f(g.lashOp / 100)}"`) +
       `</g>`);
   });
+
   if (rig.mouth) {
     const m = rig.mouth;
     defs.push(`<clipPath id="mouth">${ell(m.cx, m.cy, m.rx, m.ry, '')}</clipPath>`);
@@ -48,20 +67,24 @@ export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, 
 }
 
 /** Image with a labeled 10% grid and optional region ellipses — for locating eyes/mouth. */
-export function overlaySVG(img, { eyes = [], mouth = null, outW } = {}) {
-  const W = img.width, H = img.height, k = (outW || W) / W, fs = Math.max(10, W * 0.025);
-  const lines = [];
-  for (let i = 1; i < 10; i++) {
-    const x = (W * i) / 10, y = (H * i) / 10;
-    lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${H}"/><line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`);
-    lines.push(`<text x="${x + 2}" y="${fs}">${(i / 10).toFixed(1)}</text><text x="2" y="${y - 2}">${(i / 10).toFixed(1)}</text>`);
+export function overlaySVG(img, { eyes = [], mouth = null, outW, crop } = {}) {
+  const W = img.width, H = img.height, fs = Math.max(10, W * 0.025);
+  const vb = crop ? [crop.x * W, crop.y * H, crop.w * W, crop.h * H] : [0, 0, W, H];
+  const k = (outW || vb[2]) / vb[2];
+  const step = crop ? 0.02 : 0.1, lines = [], lfs = crop ? fs * crop.w : fs;
+  for (let v = step; v < 1 - 1e-9; v += step) {
+    const x = W * v, y = H * v, major = Math.abs(v * 10 - Math.round(v * 10)) < 1e-6;
+    if (crop && (v < crop.x || v > crop.x + crop.w) && (v < crop.y || v > crop.y + crop.h)) continue;
+    lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke-opacity="${major ? 1 : 0.45}"/><line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke-opacity="${major ? 1 : 0.45}"/>`);
+    lines.push(`<text x="${x + 2 * (crop ? crop.w : 1)}" y="${vb[1] + lfs}">${v.toFixed(2)}</text><text x="${vb[0] + 2}" y="${y - 2}">${v.toFixed(2)}</text>`);
   }
-  const ell = (r, color, label) => `<ellipse cx="${r.cx * W}" cy="${r.cy * H}" rx="${r.rx * W}" ry="${r.ry * H}" fill="none" stroke="${color}" stroke-width="${Math.max(2, W / 250)}"/>` +
+  const sw = Math.max(1, (crop ? crop.w : 1) * W / 300);
+  const ell = (r, color, label) => `<ellipse cx="${r.cx * W}" cy="${r.cy * H}" rx="${r.rx * W}" ry="${r.ry * H}" fill="none" stroke="${color}" stroke-width="${sw * 1.6}"/>` +
     `<text x="${(r.cx + r.rx) * W + 3}" y="${(r.cy - r.ry) * H}" fill="${color}" stroke="none" font-weight="bold">${label}</text>`;
   const regions = eyes.map((e, i) => ell(e, '#00a8e8', 'eye' + i)).join('') + (mouth ? ell(mouth, '#e8007a', 'mouth') : '');
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W * k}" height="${H * k}" viewBox="0 0 ${W} ${H}">` +
-    `<rect width="${W}" height="${H}" fill="#e9e9ee"/>` +
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${Math.round(vb[2] * k)}" height="${Math.round(vb[3] * k)}" viewBox="${vb.join(' ')}">` +
+    `<rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="#e9e9ee"/>` +
     `<image xlink:href="${img.dataURL}" href="${img.dataURL}" width="${W}" height="${H}"/>` +
-    `<g stroke="rgba(255,0,80,.45)" stroke-width="${Math.max(1, W / 600)}" fill="rgba(200,0,60,.9)" font-family="Arial, sans-serif" font-size="${fs}">${lines.join('')}</g>` +
-    `<g font-family="Arial, sans-serif" font-size="${fs * 1.1}">${regions}</g></svg>`;
+    `<g stroke="rgba(255,0,80,.55)" stroke-width="${sw * 0.6}" fill="rgba(200,0,60,.9)" font-family="Arial, sans-serif" font-size="${lfs}">${lines.join('')}</g>` +
+    `<g font-family="Arial, sans-serif" font-size="${lfs * 1.1}">${regions}</g></svg>`;
 }

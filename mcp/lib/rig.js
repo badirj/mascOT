@@ -5,7 +5,8 @@ import { createAnimator, mergeParams } from '../../core/animator.js';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
-const LOOK_SCALE = 0.6;   // keep pupil shifts inside the eye outline
+const LOOK_SCALE = 0.6;        // whole-eye shift (no pupil found): stay inside the outline
+const LOOK_SCALE_PUPIL = 0.9;  // pupil-only shift: the sclera behind it is redrawn
 
 export const PRESETS = {
   idle:      { blink: { on: true, count: 2 }, look: { on: true }, breath: { on: true }, sway: { on: true }, bounce: { on: false }, talk: { on: false } },
@@ -39,7 +40,13 @@ export function buildRig(img, regions, { pad = 0.12, alt = {} } = {}) {
     W, H, CW, CH,
     padX: (CW - W) / 2, padY: (CH - H) / 2,
     ax: bounds.cx * W, ay: bounds.bottom * H, span: (bounds.bottom - bounds.top) * H,
-    eyes: (regions.eyes || []).map(e => ({ ...toPx(e), lid: e.lid })),
+    eyes: (regions.eyes || []).map(e => ({
+      ...toPx(e), lid: e.lid, sclera: e.sclera || null,
+      pupil: e.pupil ? toPx(e.pupil) : null,
+      // spherical shading for lids / sclera: highlight up-left, darker rim
+      shadeCenter: [e.cx * W - 0.3 * e.rx * W, e.cy * H - 0.35 * e.ry * H],
+      shadeRadius: 1.45 * Math.max(e.rx * W, e.ry * H),
+    })),
     mouth: regions.mouth ? toPx(regions.mouth) : null,
     hasEyesAlt: !!alt.eyes, hasMouthAlt: !!alt.mouth,
   };
@@ -67,7 +74,7 @@ export function frameGeometry(rig, s) {
       upper: [e.cx, upperEdge - 1.3 * e.ry], upperSize: [3.2 * e.rx, 2.6 * e.ry],
       lower: [e.cx, lowerEdge + 1.3 * e.ry], lowerSize: [4 * e.rx, 2.6 * e.ry],
       lashOp: clamp((bl - 0.15) / 0.35) * 100,
-      look: [look[0] * LOOK_SCALE * e.rx, look[1] * LOOK_SCALE * e.ry],
+      look: [look[0] * (e.pupil ? LOOK_SCALE_PUPIL : LOOK_SCALE) * e.rx, look[1] * (e.pupil ? LOOK_SCALE_PUPIL : LOOK_SCALE) * e.ry],
     });
   }
   if (rig.mouth) {

@@ -1,0 +1,16 @@
+name: mascot_flutter
+description: Live, interactive mascot animation from a single image. Blinks, glances, breathes, follows the finger, talks with your audio level and reacts on demand.
+version: 0.1.0
+repository: https://github.com/badirj/mascOT
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

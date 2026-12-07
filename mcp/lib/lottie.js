@@ -2,7 +2,7 @@
 // Structure: one null "body" layer carries breathing / sway / squash / jump;
 // the mascot image, look-around copies (alpha matted), eyelid shapes and the
 // mouth shape are its children, in image pixel space.
-import { hexToRgb01 } from './color.js';
+import { hexToRgb01, sphereStops } from './color.js';
 
 const R = v => Math.round(v * 1000) / 1000;
 const K = 0.5522847498;
@@ -45,10 +45,22 @@ const mask = (e, scale = 1) => ({ inv: false, mode: 'a', pt: stat(ellipsePath(e.
 
 const groupTr = (o = stat(100)) => ({ ty: 'tr', p: stat([0, 0]), a: stat([0, 0]), s: stat([100, 100]), r: stat(0), o, sk: stat(0), sa: stat(0), nm: 'tr' });
 
-function ellipseGroup(nm, p, s, { fill, stroke, strokeW, strokeOp, groupOp } = {}) {
+// radial "sphere" shading anchored to the eye, so lids look like they wrap the eyeball
+function sphereFill(nm, e, hex) {
+  const stops = sphereStops(hex);
+  return {
+    ty: 'gf', nm: nm + '-gf', o: stat(100), r: 1, bm: 0, t: 2, h: stat(0), a: stat(0),
+    s: stat([R(e.shadeCenter[0]), R(e.shadeCenter[1])]),
+    e: stat([R(e.shadeCenter[0] + e.shadeRadius), R(e.shadeCenter[1])]),
+    g: { p: stops.length, k: stat(stops.flatMap(([o, c]) => [o, ...hexToRgb01(c)])) },
+  };
+}
+
+function ellipseGroup(nm, p, s, { fill, stroke, strokeW, strokeOp, groupOp, sphere } = {}) {
   const it = [{ ty: 'el', d: 1, p, s, nm: nm + '-el' }];
   if (stroke) it.push({ ty: 'st', c: stat([...hexToRgb01(stroke), 1]), o: strokeOp || stat(100), w: stat(R(strokeW)), lc: 2, lj: 2, ml: 4, nm: nm + '-st' });
-  if (fill) it.push({ ty: 'fl', c: stat([...hexToRgb01(fill), 1]), o: stat(100), r: 1, nm: nm + '-fl' });
+  if (sphere) it.push(sphereFill(nm, sphere.eye, sphere.color));
+  else if (fill) it.push({ ty: 'fl', c: stat([...hexToRgb01(fill), 1]), o: stat(100), r: 1, nm: nm + '-fl' });
   it.push(groupTr(groupOp));
   return { ty: 'gr', it, nm, np: it.length - 1 };
 }
@@ -90,9 +102,9 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
       ind: ind++, ty: 4, nm: `eye${i}-lids`, hasMask: true, masksProperties: [mask(e, 1.06)], ks: ks(),
       shapes: [
         ellipseGroup('upper', prop(G.map(g => g.eyes[i].upper)), prop(G.map(g => g.eyes[i].upperSize)), {
-          fill: e.lid, stroke: lash, strokeW: Math.max(1.5, 0.12 * e.ry), strokeOp: prop(G.map(g => g.eyes[i].lashOp)),
+          sphere: { eye: e, color: e.lid }, stroke: lash, strokeW: Math.max(1.5, 0.12 * e.ry), strokeOp: prop(G.map(g => g.eyes[i].lashOp)),
         }),
-        ellipseGroup('lower', prop(G.map(g => g.eyes[i].lower)), prop(G.map(g => g.eyes[i].lowerSize)), { fill: e.lid }),
+        ellipseGroup('lower', prop(G.map(g => g.eyes[i].lower)), prop(G.map(g => g.eyes[i].lowerSize)), { sphere: { eye: e, color: e.lid } }),
       ],
     }));
   });
@@ -101,6 +113,22 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
   rig.eyes.forEach((e, i) => {
     const look = G.map(g => g.eyes[i].look);
     if (look.every(v => v[0] === 0 && v[1] === 0)) return;
+    if (e.pupil) {
+      // pupil-only: matte + copy move together over a redrawn sclera
+      const p = e.pupil, pos = prop(look.map(v => [v[0], v[1], 0]));
+      layers.push(common({
+        ind: ind++, ty: 4, nm: `eye${i}-pupil-matte`, td: 1, ks: ks({ p: pos }),
+        shapes: [ellipseGroup('m', stat([R(p.cx), R(p.cy)]), stat([R(p.rx * 2.24), R(p.ry * 2.24)]), { fill: '#ffffff' })],
+      }));
+      layers.push(common({ ind: ind++, ty: 2, nm: `eye${i}-pupil`, refId: 'base', tt: 1, ks: ks({ p: pos }) }));
+      layers.push(common({
+        ind: ind++, ty: 4, nm: `eye${i}-sclera`, ks: ks(),
+        shapes: [ellipseGroup('sclera', stat([R(e.cx), R(e.cy)]), stat([R(e.rx * 1.6), R(e.ry * 1.6)]), {
+          sphere: { eye: e, color: e.sclera }, groupOp: prop(look.map(v => (v[0] || v[1] ? 100 : 0))),
+        })],
+      }));
+      return;
+    }
     layers.push(common({
       ind: ind++, ty: 4, nm: `eye${i}-matte`, td: 1, ks: ks(),
       shapes: [ellipseGroup('m', stat([R(e.cx), R(e.cy)]), stat([R(e.rx * 1.56), R(e.ry * 1.56)]), { fill: '#ffffff' })],

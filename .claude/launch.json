@@ -7,6 +7,12 @@
       "runtimeArgs": ["-m", "http.server", "5173"],
       "url": "http://localhost:5173",
       "port": 5173
+    },
+    {
+      "name": "flutter-example",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "5180", "--directory", "flutter/mascot_flutter/example/build/web"],
+      "port": 5180
     }
   ]
 }

@@ -53,8 +53,11 @@ server.registerTool('mascot_preview_regions', {
   },
 }, async ({ image_path, eyes, mouth }) => {
   try {
-    const { png } = await previewRegions(image_path, { eyes, mouth });
-    return { content: [text('Blue = eyes, pink = mouth. Adjust and re-run if anything is off.'), img(png)] };
+    const { png, zoom, eyes: info } = await previewRegions(image_path, { eyes, mouth });
+    const content = [text('Blue = eyes, pink = mouth. First image: whole mascot. Second: zoom on the face with a fine 0.02 grid. Adjust and re-run if anything is off.\n' +
+      'Detected per eye: ' + JSON.stringify(info) + '\n(pupil_found=true -> look-around moves only the pupil; false -> the whole eye content shifts slightly.)'), img(png)];
+    if (zoom) content.push(img(zoom));
+    return { content };
   } catch (e) { return fail(e); }
 });
 
@@ -81,13 +84,14 @@ server.registerTool('mascot_animate', {
     output_dir: z.string().describe('where to write files, e.g. the app\'s assets/mascot folder'),
     clips: z.array(clipSchema).optional().describe('default: [{name:"idle", preset:"idle"}]'),
     name: z.string().optional().describe('file name prefix; default "mascot"'),
-    formats: z.array(z.enum(['lottie', 'sprite', 'html'])).optional().describe('default ["lottie","html"]'),
+    formats: z.array(z.enum(['lottie', 'mascot', 'sprite', 'html'])).optional().describe('default ["lottie","mascot","html"]. "mascot" = <name>.mascot.json for the live, interactive Flutter runtime (follows finger, real-time talk level, reactions)'),
     fps: z.number().int().min(8).max(60).optional(),
     max_size: z.number().int().min(128).max(1024).optional().describe('longest side of the embedded image in px; default 512 (smaller = lighter JSON)'),
     sprite_frame_size: z.number().int().min(64).max(1024).optional(),
     eyes_closed_image: z.string().optional().describe('optional same-framed image with eyes closed; used instead of drawn eyelids'),
     mouth_open_image: z.string().optional().describe('optional same-framed image with mouth open; used instead of the drawn mouth'),
     lash_color: z.string().optional(),
+    look_mode: z.enum(['auto', 'whole']).optional().describe('auto = move only the detected pupil when possible; whole = shift the whole eye content'),
     mouth_color: z.string().optional(),
   },
 }, async (args) => {
@@ -96,6 +100,7 @@ server.registerTool('mascot_animate', {
     const lines = r.results.map(c => `- ${c.name}: ${c.loop_seconds}s loop, ${c.frames} frames @ ${c.fps}fps\n` + Object.entries(c.files).map(([k, v]) => `    ${k}: ${v}`).join('\n'));
     const summary =
       `Generated ${r.results.length} clip(s) at ${r.image.width}x${r.image.height}:\n${lines.join('\n')}\n` +
+      (r.runtimeFile ? `Live runtime file (Flutter package mascot_flutter: MascotView): ${r.runtimeFile}\n` : '') +
       `Key frames: ${r.sheetPath} (attached; each row = one clip, first column = rest pose).\n` +
       `Eyelid colors used: ${r.regions.eyes.map(e => e.lid).join(', ') || 'n/a'}. If a lid looks the wrong color, pass lid_color for that eye.\n` +
       `Use in Flutter: add \`lottie\` to pubspec, list the folder under flutter/assets, then Lottie.asset('${path.basename(r.results[0].files.lottie || '')}' path, repeat: true).`;

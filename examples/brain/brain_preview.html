@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>brain preview</title>
+<style>body{font-family:system-ui;background:#f4f4f7;margin:0;padding:24px;display:flex;flex-wrap:wrap;gap:16px}
+.c{background:#fff;border-radius:14px;padding:12px;box-shadow:0 1px 4px #0001;text-align:center}.c div{width:260px;height:260px}</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<body><script>
+// Open through a local server (e.g. "npx serve" or "python -m http.server") so the JSON files can load.
+[{name:"idle",src:"brain_idle.json"},{name:"talking",src:"brain_talking.json"},{name:"happy",src:"brain_happy.json"}].forEach(c=>{const d=document.createElement('section');d.className='c';d.innerHTML='<div></div><b>'+c.name+'</b>';document.body.append(d);
+lottie.loadAnimation({container:d.firstChild,renderer:'svg',loop:true,autoplay:true,path:c.src});});
+</script>
