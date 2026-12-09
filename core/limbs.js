@@ -77,3 +77,40 @@ export function limbPose(action, t, parts, loop = 0, opts = {}) {
   }
   return { parts: out, body };
 }
+
+/**
+ * Absolute (body-space) pose of every part from the per-bone local pose.
+ * Each result means: translate(pos) rotate(rot) translate(-pivot).
+ * Hose arms (bone 0 carries `hose`) get a smooth curve S→W through the elbow E
+ * (quadratic, control Q = 2E − (S+W)/2) and the hand turns with the curve's end tangent.
+ * @returns { abs: [{ pos: [x,y], rot }], hoses: [{ i, S, Q, W }] }
+ */
+export function solveBones(parts, local, H) {
+  const abs = [];
+  const map = (j, pt) => {
+    const a = abs[j], p = parts[j].pivot, r = a.rot * Math.PI / 180, dx = pt[0] - p[0], dy = pt[1] - p[1];
+    return [a.pos[0] + dx * Math.cos(r) - dy * Math.sin(r), a.pos[1] + dx * Math.sin(r) + dy * Math.cos(r)];
+  };
+  parts.forEach((p, i) => {
+    const l = local[i];
+    if (p.parent >= 0 && abs[p.parent]) abs.push({ pos: map(p.parent, p.pivot), rot: abs[p.parent].rot + l.rot });
+    else abs.push({ pos: [p.pivot[0], p.pivot[1] + l.dy * H], rot: l.rot });
+  });
+  const hoses = [];
+  parts.forEach((p, i) => {
+    if (!p.hose || !parts[i + 2]) return;
+    const S = abs[i].pos, E = abs[i + 1].pos, W = abs[i + 2].pos;
+    const Q = [2 * E[0] - (S[0] + W[0]) / 2, 2 * E[1] - (S[1] + W[1]) / 2];
+    const S0 = p.pivot, E0 = parts[i + 1].pivot, W0 = parts[i + 2].pivot;
+    const Q0 = [2 * E0[0] - (S0[0] + W0[0]) / 2, 2 * E0[1] - (S0[1] + W0[1]) / 2];
+    const ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+    let d = ang(Q, W) - ang(Q0, W0);
+    d = ((d + 540) % 360) - 180;
+    abs[i + 2] = { pos: W, rot: d + local[i + 2].rot };
+    hoses.push({ i, S, Q, W });
+  });
+  return { abs, hoses };
+}
+
+/** Strokes that shade a hose tube, bottom to top: [color, width, opacity]. */
+export const HOSE_STROKES = st => [[st.dark, st.width, 1], [st.color, st.width * 0.7, 1], [st.light, st.width * 0.16, 0.45]];

@@ -24,7 +24,11 @@ Ajan görseli inceler, gözleri ve ağzı kendisi bulur, önizlemeyle kontrol ed
 Son beş klip kol ve bacak ister. Ajan her uzuv için şunları verir: omuz ya da kalça noktası, kabaca bir çokgen ve kollarda dirsek ile bilek noktaları. Araç bunlarla şunları yapar:
 - uzvu görselden keser ve arkada kalan boşluğu doldurur;
 - kolu üst kol, ön kol ve el olarak üç kemiğe böler;
-- ek yerlerine yuvarlak kapak koyar, böylece kol tek bir sopa gibi dönmez: dirsekten bükülür, el bilekten sallanır. Örnek: [examples/brain/rig.json](examples/brain/rig.json)
+- kolu omuzdan bileğe, kolun kendi rengi ve parlaklığıyla yumuşak kıvrılan bir tüp olarak yeniden çizer;
+- eli yumruk ve duruş pozlarında fotoğraftaki gibi bırakır;
+- avucun açılması gereken pozlarda eli yumuşak bir geçişle çizilmiş, ışıklı bir eldivene çevirir: avuç, iki boğumlu dört parmak ve başparmak. Bu el avucunu açar, işaret ya da zafer işareti yapar, döner ve parmaklarını oynatır.
+
+Böylece kol tek bir sopa gibi dönmez ve hiçbir açıda kesik görünmez: dirsekten bükülür, el bilekten sallanır. Örnek: [examples/brain/rig.json](examples/brain/rig.json)
 
 Çıktılar:
 - **`.mascot.json` + `mascot_flutter` paketi (canlı maskot):** Sabit bir döngü değil. Maskot rastgele göz kırpar, etrafa bakar, parmağı gözleriyle takip eder, mikrofon/TTS ses seviyesiyle ağzını oynatır, kodla `happy()`, `bounce()` ve `sleepy` gibi tepkiler verir. Rive'ın state machine'le yaptığı işi, tek PNG'den ve elle hiçbir çalışma yapmadan yapar. Ayrıntılar: [flutter/mascot_flutter](flutter/mascot_flutter/README.md)
@@ -51,6 +55,7 @@ mascot.sleepy = true;
 mascot.wave();             // el salla
 mascot.cheer();            // tezahürat
 mascot.run();              // koş (walk(), dance(), stop())
+mascot.handPose = MascotHandPose.fist;   // yumruk; open, point, peace; null = otomatik
 ```
 
 Örnek uygulama [flutter/mascot_flutter/example](flutter/mascot_flutter/example/lib/main.dart) klasöründe. İçinde beyin maskotu, butonlar ve ses seviyesi slider'ı var.

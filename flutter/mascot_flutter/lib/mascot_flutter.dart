@@ -10,6 +10,7 @@ library mascot_flutter;
 
 export 'src/model.dart';
 export 'src/controller.dart';
+export 'src/hands.dart' show MascotHandPose;
 export 'src/limbs.dart' show MascotAction;
 export 'src/painter.dart' show MascotPainter;
 export 'src/view.dart';

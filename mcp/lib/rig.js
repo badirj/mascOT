@@ -2,7 +2,8 @@
 // Both the Lottie writer and the SVG frame renderer read from it, so the
 // preview PNGs show exactly what the Lottie file will do.
 import { createAnimator, mergeParams } from '../../core/animator.js';
-import { limbPose } from '../../core/limbs.js';
+import { limbPose, solveBones } from '../../core/limbs.js';
+import { handPose, handUnits } from '../../core/hands.js';
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -37,6 +38,7 @@ export function clipParams(clip = {}, style = {}) {
   if (clip.seed != null) p.seed = clip.seed;
   if (clip.action) p.action = clip.action;
   if (clip.wave_side) p.waveSide = clip.wave_side;
+  if (clip.hands) p.hands = clip.hands;
   if (style.lash) p.lash = style.lash;
   if (style.mouthColor) p.mouthColor = style.mouthColor;
   return p;
@@ -81,8 +83,22 @@ export function frameGeometry(rig, s0) {
     mouth: null,
     eyesAltOp: s.blink >= 0.45 ? 100 : 0,
     mouthAltOp: clamp((s.talk || 0) * 2) * 100,
-    parts: rig.parts.map((p, i) => ({ rot: limbs.parts[i].rot, dx: 0, dy: limbs.parts[i].dy * rig.H })),
+    parts: [],
+    hoses: [],
   };
+  if (limbs) {
+    const solved = solveBones(rig.parts, limbs.parts, rig.H);
+    g.parts = solved.abs;
+    g.hoses = solved.hoses;
+    g.hands = [];
+    rig.parts.forEach((p, i) => {
+      if (!p.hand) return;
+      const a = solved.abs[i], r = (a.rot * Math.PI) / 180, u0 = p.hand.u0;
+      const u = [u0[0] * Math.cos(r) - u0[1] * Math.sin(r), u0[0] * Math.sin(r) + u0[1] * Math.cos(r)];
+      const P = handPose(s0.action || 'idle', s0.t || 0, p.side, s0.loop || 0, { waveSide: s0.waveSide, pose: s0.hands });
+      g.hands.push({ i, vec: Math.min(1, Math.max(0, P.vec)), ...handUnits(p.hand, a.pos, u, p.side, P) });
+    });
+  }
   const bl = s.blink || 0, look = s.look || [0, 0];
   for (const e of rig.eyes) {
     const upperEdge = lerp(e.cy - 1.08 * e.ry, e.cy + 0.55 * e.ry, bl);

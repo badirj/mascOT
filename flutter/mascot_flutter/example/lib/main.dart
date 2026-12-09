@@ -93,6 +93,26 @@ class _DemoPageState extends State<DemoPage> {
                   ),
               ],
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final (label, pose) in const [
+                  ('Eller: otomatik', null),
+                  ('Yumruk', MascotHandPose.fist),
+                  ('Avuç', MascotHandPose.open),
+                  ('İşaret', MascotHandPose.point),
+                  ('Zafer', MascotHandPose.peace),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: mascot.handPose == pose,
+                    onSelected: (_) => setState(() => mascot.handPose = pose),
+                  ),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Row(

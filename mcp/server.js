@@ -70,6 +70,8 @@ const partSchema = z.object({
   pivot: z.tuple([z.number(), z.number()]).describe('joint the limb rotates around (shoulder / hip), normalized'),
   polygon: z.array(z.tuple([z.number(), z.number()])).min(3).describe('outline around the whole limb incl. hand/shoe, normalized. Keep the edge in empty space or along the body edge; it grows a little into the limb color automatically'),
   joints: z.array(z.tuple([z.number(), z.number()])).max(2).optional().describe('bend points along the limb after the pivot, normalized: arm [elbow, wrist], leg [knee]. Splits the limb into bones that bend (elbow, waving hand). Put the wrist where the hand/cuff starts. Strongly recommended for arms'),
+  hand: z.enum(['vector', 'image']).optional().describe("hose arms: 'vector' (default) keeps the real hand image for fists and crossfades to a drawn glove for open poses (open palm, pointing, peace, wiggling fingers); 'image' always keeps the original hand pixels"),
+  hose: z.boolean().optional().describe('arms with [elbow, wrist]: redraw upper arm + forearm as one smooth shaded tube in the arm color (default true; looks natural at any angle). false keeps rigid image segments, for textured or patterned sleeves'),
   grow: z.number().int().min(0).max(40).optional().describe('px the cut may grow past the polygon into limb-colored pixels (default ~2% of size)'),
 });
 
@@ -94,6 +96,7 @@ const clipSchema = z.object({
   preset: z.enum(Object.keys(PRESETS)).optional().describe('face/body: idle | talking | happy | listening | blink. Full body (needs parts): wave | cheer | run | walk | dance'),
   action: z.enum(LIMB_ACTIONS).optional().describe('limb motion to combine with any preset, e.g. preset talking + action wave'),
   wave_side: z.enum(['left', 'right']).optional().describe('which image-side arm waves'),
+  hands: z.enum(['relaxed', 'fist', 'open', 'point', 'peace']).optional().describe('fixed hand pose for vector hands (default: follows the action: open palm when waving, fists when running...)'),
   animations: z.array(z.enum(ANIM_NAMES)).optional().describe('explicit list instead of a preset: blink, look, breath, sway, bounce, talk'),
   loop_seconds: z.number().min(1).max(12).optional().describe('loop length; default 4'),
   intensity: z.number().min(0.2).max(3).optional().describe('scales look/breath/sway/bounce amounts; default 1'),

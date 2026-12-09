@@ -149,6 +149,131 @@ function limbPart(action, t, kind, side, waveSide, bone = 0, bones = 1) {
   } else if (kind === 'leg' && bone === 1) raise = -({ run: Math.max(0, sn(2.4)) * 25, walk: Math.max(0, sn(1.1)) * 12, dance: Math.max(0, sn(1)) * 15 }[action] || 0);
   return [dir * raise, dy];
 }
+// vector gloves: inline copy of core/hands.js
+const HAND_POSES = {
+  relaxed: { curl: [0.85, 0.9, 0.95, 1], thumbAng: -40, thumbCurl: 0.3, spread: 0, turn: 0.7, vec: 0 },
+  fist: { curl: [1, 1, 1, 1], thumbAng: -70, thumbCurl: 0.2, spread: 0, turn: 0.68, vec: 0 },
+  open: { curl: [0.05, 0.05, 0.05, 0.05], thumbAng: 50, thumbCurl: 0, spread: 0.8, turn: 0.05, vec: 1 },
+  point: { curl: [0, 1, 1, 1], thumbAng: -55, thumbCurl: 0.3, spread: 0.1, turn: 0.15, vec: 1 },
+  peace: { curl: [0, 0, 1, 1], thumbAng: -55, thumbCurl: 0.3, spread: 1, turn: 0.1, vec: 1 },
+};
+const HAND_POSE_NAMES = Object.keys(HAND_POSES);
+
+const copy = P => ({ ...P, curl: [...P.curl] });
+
+/**
+ * Hand pose for a limb action (or a fixed pose name in opts.pose).
+ * @returns { curl: [4], thumbAng, thumbCurl, spread, turn }
+ */
+function handPose(action, t, side, loop = 0, opts = {}) {
+  const f = hz => (loop ? Math.max(1, Math.round(hz * loop)) / loop : hz);
+  const ph = side === 'right' ? Math.PI : 0;
+  const wiggle = (hz, amp) => [0, 1, 2, 3].map(i => amp * Math.max(0, Math.sin(TAU * f(hz) * t - i * 0.7 + ph)));
+  if (opts.pose && HAND_POSES[opts.pose]) return copy(HAND_POSES[opts.pose]);
+  let P;
+  switch (action) {
+    case 'wave':
+      if (side === (opts.waveSide || 'right')) {
+        P = copy(HAND_POSES.open);
+        const w = wiggle(3.6, 0.14);
+        P.curl = P.curl.map((c, i) => c + w[i]);
+        P.turn = 0.04 + 0.06 * Math.sin(TAU * f(1.8) * t);
+      } else P = copy(HAND_POSES.relaxed);
+      break;
+    case 'cheer': P = copy(HAND_POSES.fist); P.turn = 0.6 + 0.12 * Math.sin(TAU * f(2) * t + ph); break;
+    case 'run': P = copy(HAND_POSES.fist); break;
+    case 'dance': {
+      P = copy(HAND_POSES.open); P.spread = 1;
+      const w = wiggle(4, 0.12);
+      P.curl = P.curl.map((c, i) => c + w[i]);
+      P.turn = 0.1 + 0.32 * (0.5 + 0.5 * Math.sin(TAU * f(1) * t + ph));
+      break;
+    }
+    default: {
+      P = copy(HAND_POSES.relaxed);
+      P.curl = P.curl.map((c, i) => c + 0.05 * Math.sin(TAU * f(0.25) * t + i + ph));
+    }
+  }
+  return P;
+}
+
+function mixHandPose(a, b, w) {
+  const l = (x, y) => x + (y - x) * w;
+  return { curl: a.curl.map((c, i) => l(c, b.curl[i])), thumbAng: l(a.thumbAng, b.thumbAng), thumbCurl: l(a.thumbCurl, b.thumbCurl), spread: l(a.spread, b.spread), turn: l(a.turn, b.turn), vec: l(a.vec, b.vec) };
+}
+
+/**
+ * Capsules for one hand, grouped in units drawn back to front.
+ * @param hand { len, width }  glove size in image px
+ * @param W    wrist point (body space)
+ * @param u    unit vector from the wrist out along the hand
+ * @param side 'left' | 'right' (image side of the arm)
+ * @returns { facing, units: [{ name, w, segs: [[a, b], ...] }] }
+ */
+function handUnits(hand, W, u, side, P) {
+  const L = hand.len, Wd = hand.width;
+  const inner = side === 'right' ? [-u[1], u[0]] : [u[1], -u[0]];
+  const xs = Math.cos(Math.PI * Math.min(1, Math.max(0, P.turn)));
+  const facing = xs >= 0 ? 1 : -1;
+  const at = (x, y, scale = true) => [W[0] + inner[0] * x * (scale ? xs : 1) + u[0] * y, W[1] + inner[1] * x * (scale ? xs : 1) + u[1] * y];
+  const seg = (a, b) => (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.3 ? [a, [b[0] + u[0] * 0.3, b[1] + u[1] * 0.3]] : [a, b]);
+  const rad = d => (d * Math.PI) / 180;
+
+  // sized like the real glove: a chunky cartoon hand, about as wide as the fist in the picture
+  const cuff = { name: 'cuff', w: 0.26 * L, segs: [seg(at(-0.36 * Wd, 0.12 * L, false), at(0.36 * Wd, 0.12 * L, false))] };
+  const hw = Math.max(Math.abs(xs) * 0.55 * Wd, 0.32 * Wd);
+  const palm = { name: 'palm', w: 2 * hw, segs: [seg(at(0, 0.24 * L + hw * 0.5), at(0, 0.72 * L - hw * 0.55))] };
+
+  const fingers = [0, 1, 2, 3].map(i => {
+    const bx = [0.36, 0.12, -0.12, -0.36][i] * Wd, by = 0.66 * L, m = [0.96, 1.06, 1, 0.84][i];
+    const l1 = 0.25 * L * m, l2 = 0.21 * L * m, sg = rad(P.spread * [12, 4, -4, -12][i]);
+    const c = Math.min(1.15, Math.max(0, P.curl[i])), p1 = rad(c * 85), p2 = rad(c * 110);
+    const k1 = [bx + l1 * Math.sin(sg) * Math.cos(p1), by + l1 * Math.cos(sg) * Math.cos(p1)];
+    const k2 = [k1[0] + l2 * Math.sin(sg) * Math.cos(p1 + p2), k1[1] + l2 * Math.cos(sg) * Math.cos(p1 + p2)];
+    return { name: `finger${i}`, w: 0.3 * Wd * (i === 3 ? 0.9 : 1), segs: [seg(at(bx, by), at(...k1)), seg(at(...k1), at(...k2))] };
+  });
+
+  const a1 = rad(P.thumbAng), a2 = rad(P.thumbAng - P.thumbCurl * 60);
+  const tb = [0.44 * Wd, 0.4 * L], t1 = [tb[0] + 0.2 * L * Math.sin(a1), tb[1] + 0.2 * L * Math.cos(a1)];
+  const t2 = [t1[0] + 0.17 * L * Math.sin(a2), t1[1] + 0.17 * L * Math.cos(a2)];
+  const thumb = { name: 'thumb', w: 0.34 * Wd, segs: [seg(at(...tb), at(...t1)), seg(at(...t1), at(...t2))] };
+
+  // palm to viewer: curled fingers and the thumb lie in front of the palm; back of the hand: behind it
+  const units = facing > 0 ? [cuff, palm, ...fingers.reverse(), thumb] : [cuff, thumb, ...fingers, palm];
+  return { facing, units };
+}
+
+/**
+ * Strokes per unit, bottom to top: [color key, width, opacity, offset toward the light].
+ * Thin dark rim, base color, a soft lit body and a small specular spot read as a round 3D glove.
+ */
+function handStrokes(hand, unitW) {
+  const ol = Math.max(1, 0.05 * hand.width);
+  return [
+    ['dark', unitW, 1, 0],
+    ['color', Math.max(1, unitW - 2 * ol), 1, 0],
+    ['light', unitW * 0.55, 0.45, 0.1 * unitW],
+    ['spec', unitW * 0.18, 0.55, 0.22 * unitW],
+  ];
+}
+
+// absolute bone poses + hose curves: inline copy of solveBones in core/limbs.js
+function solveBones(parts, local, H) {
+  const abs = [];
+  const map = (j, pt) => { const a = abs[j], p = parts[j].pivot, r = a.rot * Math.PI / 180, dx = pt[0] - p[0], dy = pt[1] - p[1];
+    return [a.pos[0] + dx * Math.cos(r) - dy * Math.sin(r), a.pos[1] + dx * Math.sin(r) + dy * Math.cos(r)]; };
+  parts.forEach((p, i) => { const l = local[i];
+    abs.push(p.parent >= 0 && abs[p.parent] ? { pos: map(p.parent, p.pivot), rot: abs[p.parent].rot + l.rot } : { pos: [p.pivot[0], p.pivot[1] + l.dy * H], rot: l.rot }); });
+  const hoses = [], ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+  parts.forEach((p, i) => {
+    if (!p.hose || !parts[i + 2]) return;
+    const S = abs[i].pos, E = abs[i + 1].pos, W = abs[i + 2].pos, Q = [2 * E[0] - (S[0] + W[0]) / 2, 2 * E[1] - (S[1] + W[1]) / 2];
+    const S0 = p.pivot, E0 = parts[i + 1].pivot, W0 = parts[i + 2].pivot, Q0 = [2 * E0[0] - (S0[0] + W0[0]) / 2, 2 * E0[1] - (S0[1] + W0[1]) / 2];
+    const dd = ((ang(Q, W) - ang(Q0, W0) + 540) % 360) - 180;
+    abs[i + 2] = { pos: W, rot: dd + local[i + 2].rot }; hoses.push({ i, S, Q, W });
+  });
+  return { abs, hoses };
+}
 function limbBody(action, t) {
   const hop = (a, hz) => a * (1 - Math.cos(TAU * hz * t)) / 2;
   switch (action) {
@@ -165,13 +290,13 @@ const loadImg = b64 => new Promise((ok, no) => { const i = new Image(); i.onload
 async function addMascot(name, d, size) {
   const el = card(name, 'Canlı maskot');
   const parts = d.parts || [];
-  const [img, closed, open, ...partImgs] = await Promise.all([loadImg(d.image.png), d.eyesClosed && loadImg(d.eyesClosed.png), d.mouthOpen && loadImg(d.mouthOpen.png), ...parts.map(p => loadImg(p.png))]);
+  const [img, closed, open, ...partImgs] = await Promise.all([loadImg(d.image.png), d.eyesClosed && loadImg(d.eyesClosed.png), d.mouthOpen && loadImg(d.mouthOpen.png), ...parts.map(p => p.png ? loadImg(p.png) : null)]);
   const hasLimbs = parts.some(p => p.kind === 'arm' || p.kind === 'leg');
   info(el, [[`${d.image.width}×${d.image.height}`], [`${d.eyes.length} göz${d.mouth ? ', ağız' : ''}${parts.length ? `, ${new Set(parts.map(p => p.chain || p.name)).size} uzuv` : ''}`], [kb(size)], ['Parmağı/imleci gözleriyle takip eder', 'ok']]);
   const cv = document.createElement('canvas'); el.querySelector('.stage').append(cv);
   const ctx = cv.getContext('2d');
   const P = { blink: 0, look: [0, 0], breath: 0, sway: 0, squash: 0, jump: 0, talk: 0 };
-  const S = { t: 0, nextBlink: 2, blinkStart: null, dbl: false, target: [0, 0], manual: null, until: Infinity, nextGlance: 1, speaking: false, bounce: null, hops: 0, sleepy: false, sleep: 0, action: 'idle', prev: 'idle', blend: 1, actionUntil: Infinity, waveSide: 'right' };
+  const S = { t: 0, nextBlink: 2, blinkStart: null, dbl: false, target: [0, 0], manual: null, until: Infinity, nextGlance: 1, speaking: false, bounce: null, hops: 0, sleepy: false, sleep: 0, handPose: null, action: 'idle', prev: 'idle', blend: 1, actionUntil: Infinity, waveSide: 'right' };
   const play = (a, dur) => { if (a !== S.action) { S.prev = S.action; S.action = a; S.blend = 0; } S.actionUntil = dur ? S.t + dur : Infinity; };
   const LA = 0.25, R = Math.random;
 
@@ -229,13 +354,45 @@ async function addMascot(name, d, size) {
     ctx.rotate(Math.atan(P.sway)); ctx.scale((1 - 0.45 * b) * (1 + 0.6 * q), (1 + b) * (1 - q)); ctx.translate(-d.anchor.x, -d.anchor.y);
     ctx.imageSmoothingQuality = 'high';
     const w = smooth(0, 1, S.blend);
-    const bone = p => {   // parent's transform first, then this bone's turn around its joint
-      if (p.parent >= 0) bone(parts[p.parent]);
+    const local = parts.map(p => {
       const a = limbPart(S.prev, S.t, p.kind, p.side, S.waveSide, p.bone, p.bones), c = limbPart(S.action, S.t, p.kind, p.side, S.waveSide, p.bone, p.bones);
-      const rot = a[0] + (c[0] - a[0]) * w, dy = (a[1] + (c[1] - a[1]) * w) * d.image.height;
-      ctx.translate(p.pivot[0], p.pivot[1] + dy); ctx.rotate(rot * Math.PI / 180); ctx.translate(-p.pivot[0], -p.pivot[1]);
+      return { rot: a[0] + (c[0] - a[0]) * w, dy: a[1] + (c[1] - a[1]) * w };
+    });
+    const { abs, hoses } = solveBones(parts, local, d.image.height);
+    const drawHand = (p, i) => {
+      const h = p.hand, b = abs[i], r = b.rot * Math.PI / 180;
+      const u = [h.u0[0] * Math.cos(r) - h.u0[1] * Math.sin(r), h.u0[0] * Math.sin(r) + h.u0[1] * Math.cos(r)];
+      const o = { waveSide: S.waveSide, pose: S.handPose };
+      const hp = mixHandPose(handPose(S.prev, S.t, p.side, 0, o), handPose(S.action, S.t, p.side, 0, o), w);
+      const vec = Math.min(1, Math.max(0, hp.vec));
+      // real glove image for fists, crossfading to the drawn glove for open poses
+      if (partImgs[i] && vec < 0.99) {
+        ctx.save(); ctx.globalAlpha = 1 - vec; ctx.translate(b.pos[0], b.pos[1]); ctx.rotate(r); ctx.translate(-p.pivot[0], -p.pivot[1]);
+        ctx.drawImage(partImgs[i], p.x, p.y); ctx.restore();
+      }
+      if (vec < 0.01) return;
+      for (const un of handUnits(h, b.pos, u, p.side, hp).units)
+        for (const [key, lw, op, off] of handStrokes(h, un.w)) {
+          ctx.beginPath();
+          for (const [a, c] of un.segs) { ctx.moveTo(a[0] - off * 0.707, a[1] - off * 0.707); ctx.lineTo(c[0] - off * 0.707, c[1] - off * 0.707); }
+          ctx.globalAlpha = op * vec; ctx.strokeStyle = h[key] || h.light; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke();
+        }
+      ctx.globalAlpha = 1;
     };
-    const drawPart = (p, i) => { ctx.save(); bone(p); ctx.drawImage(partImgs[i], p.x, p.y); ctx.restore(); };
+    const drawPart = (p, i) => {
+      if (p.hand) return drawHand(p, i);
+      if (!partImgs[i]) {   // hose arm: one smooth shaded tube shoulder → elbow → wrist
+        const h = hoses.find(x => x.i === i); if (!h || !p.hose) return;
+        for (const [c, lw, op] of [[p.hose.dark, p.hose.width, 1], [p.hose.color, p.hose.width * 0.7, 1], [p.hose.light, p.hose.width * 0.16, 0.45]]) {
+          ctx.beginPath(); ctx.moveTo(h.S[0], h.S[1]); ctx.quadraticCurveTo(h.Q[0], h.Q[1], h.W[0], h.W[1]);
+          ctx.globalAlpha = op; ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke();
+        }
+        ctx.globalAlpha = 1; return;
+      }
+      const b = abs[i];
+      ctx.save(); ctx.translate(b.pos[0], b.pos[1]); ctx.rotate(b.rot * Math.PI / 180); ctx.translate(-p.pivot[0], -p.pivot[1]);
+      ctx.drawImage(partImgs[i], p.x, p.y); ctx.restore();
+    };
     parts.forEach((p, i) => { if (p.layer !== 'front') drawPart(p, i); });
     ctx.drawImage(img, 0, 0);
     for (const e of d.eyes) {
@@ -300,6 +457,12 @@ async function addMascot(name, d, size) {
     btn(row, 'Tezahürat', () => { play('cheer', 2); S.blinkStart = S.t; syncBtns(); });
     for (const [label, a] of [['Yürü', 'walk'], ['Koş', 'run'], ['Dans', 'dance']])
       loops.push([btn(row, label, () => { play(S.action === a ? 'idle' : a); syncBtns(); }), a, label]);
+  }
+  if (parts.some(p => p.hand)) {
+    const hb = [];
+    for (const [label, pose] of [['Eller: oto', null], ['Yumruk', 'fist'], ['Avuç', 'open'], ['İşaret', 'point'], ['Zafer', 'peace']])
+      hb.push([btn(row, label, () => { S.handPose = pose; hb.forEach(([b, q]) => b.classList.toggle('on', q === S.handPose)); }), pose]);
+    hb[0][0].classList.add('on');
   }
   onRemove(el, () => cancelAnimationFrame(raf));
 }

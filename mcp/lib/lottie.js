@@ -3,6 +3,8 @@
 // the mascot image, look-around copies (alpha matted), eyelid shapes and the
 // mouth shape are its children, in image pixel space.
 import { hexToRgb01, sphereStops } from './color.js';
+import { HOSE_STROKES } from '../../core/limbs.js';
+import { handStrokes } from '../../core/hands.js';
 
 const R = v => Math.round(v * 1000) / 1000;
 const K = 0.5522847498;
@@ -77,25 +79,72 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
   if (eyesAlt) assets.push({ id: 'eyes', w: rig.W, h: rig.H, u: '', p: eyesAlt, e: 1 });
   if (mouthAlt) assets.push({ id: 'mouth', w: rig.W, h: rig.H, u: '', p: mouthAlt, e: 1 });
 
-  rig.parts.forEach((p, i) => assets.push({ id: `part${i}`, w: p.w, h: p.h, u: '', p: p.dataURL, e: 1 }));
-  // bones are parented: a child's position is its joint in the parent image's own space
-  const partInd = rig.parts.map(() => ind++);
+  rig.parts.forEach((p, i) => { if (p.dataURL) assets.push({ id: `part${i}`, w: p.w, h: p.h, u: '', p: p.dataURL, e: 1 }); });
+  // geo.parts are absolute bone poses in body space, so every part hangs straight from the body
   const partLayer = (p, i) => {
-    const par = p.parent >= 0 ? rig.parts[p.parent] : null, ox = par ? par.x : 0, oy = par ? par.y : 0;
-    return common({
-      ind: partInd[i], ty: 2, nm: p.name || `part${i}`, refId: `part${i}`, ...(par ? { parent: partInd[p.parent] } : {}),
+    if (!p.dataURL) return p.hose ? hoseLayer(p, i) : null;
+    const img = common({
+      ind: ind++, ty: 2, nm: p.name || `part${i}`, refId: `part${i}`,
       ks: ks({
         a: stat([R(p.pivot[0] - p.x), R(p.pivot[1] - p.y), 0]),
-        p: prop(G.map(g => [p.pivot[0] - ox + g.parts[i].dx, p.pivot[1] - oy + g.parts[i].dy, 0])),
+        p: prop(G.map(g => [g.parts[i].pos[0], g.parts[i].pos[1], 0])),
         r: prop(G.map(g => g.parts[i].rot)),
+        ...(p.hand ? { o: prop(G.map(g => 100 * (1 - (g.hands.find(x => x.i === i)?.vec ?? 0)))) } : {}),
       }),
     });
+    // real glove image for fists, crossfading to the drawn glove for open poses (drawn on top)
+    if (!p.hand || G.every(g => (g.hands.find(x => x.i === i)?.vec ?? 0) < 0.01)) return img;
+    return [handLayer(p, i), img];
   };
-  // Lottie draws earlier layers on top: child bones (hand) go before their parents
+  // vector glove: capsules (cuff, palm, fingers, thumb) as stroked two-point paths.
+  // Layer order can't change inside a Lottie, so units are stacked as in most frames.
+  const handLayer = (p, i) => {
+    const H = G.map(g => g.hands.find(x => x.i === i));
+    const ref = H[0] && H.filter(h => h.facing > 0).length >= H.length / 2 ? H.find(h => h.facing > 0) : H.find(h => h.facing < 0) || H[0];
+    if (!ref) return null;
+    const keyFrames = G.map((_, f) => f).filter(f => f % 2 === 0 || f === G.length - 1);
+    const tr = { ty: 'tr', p: stat([0, 0]), a: stat([0, 0]), s: stat([100, 100]), r: stat(0), o: stat(100), sk: stat(0), sa: stat(0) };
+    const pathK = (name, s, off) => ({
+      a: 1,
+      k: keyFrames.map((f, n) => {
+        const [a, b] = H[f].units.find(un => un.name === name).segs[s];
+        const r1 = x => Math.round(x * 10) / 10;   // 0.1 px is plenty and keeps hand-heavy clips small
+        const v = [[r1(a[0] - off * 0.707), r1(a[1] - off * 0.707)], [r1(b[0] - off * 0.707), r1(b[1] - off * 0.707)]];
+        const sh = [{ c: false, v, i: [[0, 0], [0, 0]], o: [[0, 0], [0, 0]] }];
+        return n === keyFrames.length - 1 ? { t: f, s: sh } : { t: f, s: sh, i: { x: [1], y: [1] }, o: { x: [0], y: [0] } };
+      }),
+    });
+    const groups = ref.units.slice().reverse().map(un => {
+      const [dark, base, ...lit] = handStrokes(p.hand, un.w);
+      const st = ([key, w, o]) => ({ ty: 'st', c: stat([...hexToRgb01(p.hand[key] || p.hand.light), 1]), o: stat(R(o * 100)), w: stat(R(w)), lc: 2, lj: 2, ml: 4 });
+      const paths = off => un.segs.map((_, s) => ({ ty: 'sh', ks: pathK(un.name, s, off) }));
+      const lights = lit.reverse().map(l => ({ ty: 'gr', nm: `${un.name}-${l[0]}`, np: un.segs.length + 1, it: [...paths(l[3]), st(l), tr] }));
+      return { ty: 'gr', nm: un.name, np: un.segs.length + 2 + lights.length, it: [...lights, ...paths(0), st(base), st(dark), tr] };
+    });
+    const op = prop(G.map(g => 100 * (g.hands.find(x => x.i === i)?.vec ?? 0)));
+    return common({ ind: ind++, ty: 4, nm: `${p.chain || p.name}-hand`, ks: ks({ o: op }), shapes: groups });
+  };
+  // hose arm: one quadratic curve shoulder → elbow → wrist, stroked three times for shading
+  const hoseLayer = (p, i) => {
+    const path = g => {
+      const h = g.hoses.find(x => x.i === i), { S, Q, W } = h;
+      return { c: false, v: [S, W].map(v => v.map(R)), i: [[0, 0], [2 / 3 * (Q[0] - W[0]), 2 / 3 * (Q[1] - W[1])].map(R)], o: [[2 / 3 * (Q[0] - S[0]), 2 / 3 * (Q[1] - S[1])].map(R), [0, 0]] };
+    };
+    const k = G.map((g, f) => (f === G.length - 1 ? { t: f, s: [path(g)] } : { t: f, s: [path(g)], i: { x: [1], y: [1] }, o: { x: [0], y: [0] } }));
+    const strokes = HOSE_STROKES(p.hose).reverse().map(([c, w, o], n) => ({
+      ty: 'st', nm: `hose-st${n}`, c: stat([...hexToRgb01(c), 1]), o: stat(R(o * 100)), w: stat(R(w)), lc: 2, lj: 2, ml: 4,
+    }));
+    const tr = { ty: 'tr', p: stat([0, 0]), a: stat([0, 0]), s: stat([100, 100]), r: stat(0), o: stat(100), sk: stat(0), sa: stat(0) };
+    return common({
+      ind: ind++, ty: 4, nm: `${p.chain || p.name}-arm`, ks: ks(),
+      shapes: [{ ty: 'gr', nm: 'hose', np: strokes.length + 1, it: [{ ty: 'sh', nm: 'curve', ks: { a: 1, k } }, ...strokes, tr] }],
+    });
+  };
+  // Lottie draws earlier layers on top: the hand goes above its arm
   const partOrder = rig.parts.map((_, i) => i).reverse();
 
   // ---- limbs in front of the body (top-most) ----
-  partOrder.forEach(i => { if (rig.parts[i].layer === 'front') layers.push(partLayer(rig.parts[i], i)); });
+  partOrder.forEach(i => { if (rig.parts[i].layer === 'front') { const l = partLayer(rig.parts[i], i); if (l) layers.push(...[l].flat()); } });
 
   // ---- mouth ----
   if (rig.mouth && mouthAlt) {
@@ -159,7 +208,7 @@ export function buildLottie(rig, clip, { name, base, eyesAlt, mouthAlt, lash, mo
   layers.push(common({ ind: ind++, ty: 2, nm: 'mascot', refId: 'base', ks: ks() }));
 
   // ---- limbs behind the body ----
-  partOrder.forEach(i => { if (rig.parts[i].layer !== 'front') layers.push(partLayer(rig.parts[i], i)); });
+  partOrder.forEach(i => { if (rig.parts[i].layer !== 'front') { const l = partLayer(rig.parts[i], i); if (l) layers.push(...[l].flat()); } });
 
   layers.push({
     ddd: 0, ind: BODY, ty: 3, nm: 'body', sr: 1, ao: 0, ip: 0, op: n, st: 0, bm: 0,

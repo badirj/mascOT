@@ -151,12 +151,27 @@ export async function extractParts(img, parts = []) {
       }
       for (const q of add) mask[q] = 1;
     }
-    const { segs, kept } = segmentLimb(mask, w, h, p);
+    const { segs, kept, half } = segmentLimb(mask, w, h, p);
     for (const q of kept) mask[q] = 0;
     if (!segs[0].px.length) throw new Error(`Part "${p.name}" has no visible pixels inside its polygon.`);
     const root = out.length;
+    // A jointed arm (shoulder, elbow, wrist) becomes a "hose": the upper arm and forearm are
+    // redrawn as one smooth shaded tube in the limb's own colors, only the hand stays an image.
+    // Rigid cut-out segments look chopped off when the arm swings far from its rest pose.
+    const hose = p.kind === 'arm' && segs.length === 3 && p.hose !== false ? tubeStyle(raw, [...segs[0].px, ...segs[1].px], half) : null;
+    // The hand keeps its real image for fist-like poses and crossfades to a drawn glove for open
+    // poses (open palm, pointing, peace), unless hand: 'image'
+    const hand = hose && p.hand !== 'image' ? gloveStyle(raw, w, segs) : null;
     for (let b = 0; b < segs.length; b++) {
       const sg = segs[b];
+      if (hose && b < 2) {
+        out.push({
+          name: `${p.name}.${b}`, chain: p.name, bone: b, bones: 3, parent: b ? root + b - 1 : -1,
+          kind: 'arm', side: p.side || (p.pivot[0] < 0.5 ? 'left' : 'right'), layer: p.layer || 'behind',
+          x: 0, y: 0, w: 0, h: 0, pivot: sg.pivot, pixels: sg.own, png: null, dataURL: null, ...(b === 0 ? { hose } : {}),
+        });
+        continue;
+      }
       let x0 = w, y0 = h, x1 = -1, y1 = -1;
       for (const q of sg.px) {
         const x = q % w, y = (q / w) | 0;
@@ -170,7 +185,7 @@ export async function extractParts(img, parts = []) {
         name: segs.length > 1 ? `${p.name}.${b}` : p.name, chain: p.name, bone: b, bones: segs.length, parent: b ? root + b - 1 : -1,
         kind: p.kind || 'other', side: p.side || (p.pivot[0] < 0.5 ? 'left' : 'right'), layer: p.layer || 'behind',
         x: x0, y: y0, w: pw, h: ph, pivot: sg.pivot, pixels: sg.own,
-        png, dataURL: 'data:image/png;base64,' + png.toString('base64'),
+        png, dataURL: 'data:image/png;base64,' + png.toString('base64'), ...(hand && b === 2 ? { hand } : {}),
       });
     }
     // cut the limb out of the body only after every bone copied its pixels (caps overlap)
@@ -181,6 +196,40 @@ export async function extractParts(img, parts = []) {
   img.png = await sharp(raw, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 9 }).toBuffer();
   img.dataURL = 'data:image/png;base64,' + img.png.toString('base64');
   return { parts: out, filled };
+}
+
+/** Size, rest direction and colors of the glove (hand bone), for the vector hand. */
+function gloveStyle(raw, w, segs) {
+  const [S, E, W] = segs.map(s => s.pivot);
+  const Q = [2 * E[0] - (S[0] + W[0]) / 2, 2 * E[1] - (S[1] + W[1]) / 2];
+  const l = Math.hypot(W[0] - Q[0], W[1] - Q[1]) || 1, u = [(W[0] - Q[0]) / l, (W[1] - Q[1]) / l];
+  const st = tubeStyle(raw, segs[2].px, 0);
+  const ref = parseInt(st.color.slice(1), 16), rc = [ref >> 16 & 255, ref >> 8 & 255, ref & 255];
+  const ys = [], xs = [];
+  for (const q of segs[2].px) {
+    if (raw[q * 4 + 3] < 128 || Math.hypot(raw[q * 4] - rc[0], raw[q * 4 + 1] - rc[1], raw[q * 4 + 2] - rc[2]) > 90) continue;
+    const dx = q % w + 0.5 - W[0], dy = ((q / w) | 0) + 0.5 - W[1];
+    ys.push(dx * u[0] + dy * u[1]); xs.push(dx * u[1] - dy * u[0]);
+  }
+  const pct = (a, f) => { const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(f * b.length))]; };
+  const len = Math.max(4, pct(ys, 0.98));
+  const far = xs.filter((_, k) => ys[k] > 0.3 * len);
+  const width = Math.max(3, pct(far, 0.97) - pct(far, 0.03));
+  const r = v => Math.round(v * 100) / 100;
+  const lt = parseInt(st.light.slice(1), 16), spec = '#' + [lt >> 16 & 255, lt >> 8 & 255, lt & 255].map(v => Math.round(v + (255 - v) * 0.55).toString(16).padStart(2, '0')).join('');
+  return { len: r(len), width: r(width), u0: u.map(v => Math.round(v * 1e4) / 1e4), dark: st.dark, color: st.color, light: st.light, spec };
+}
+
+/** Colors and width of a limb tube, for redrawing it as a shaded stroke. */
+function tubeStyle(raw, px, half) {
+  const lum = q => 0.299 * raw[q * 4] + 0.587 * raw[q * 4 + 1] + 0.114 * raw[q * 4 + 2];
+  let solid = px.filter(q => raw[q * 4 + 3] > 200).sort((a, b) => lum(a) - lum(b));
+  // keep only the tube's own color family (caps may hold cuff / body pixels)
+  const m = solid[solid.length >> 1], dist = q => Math.hypot(raw[q * 4] - raw[m * 4], raw[q * 4 + 1] - raw[m * 4 + 1], raw[q * 4 + 2] - raw[m * 4 + 2]);
+  const own = solid.filter(q => dist(q) < 70);
+  if (own.length > 20) solid = own;
+  const pick = f => { const q = solid[Math.min(solid.length - 1, Math.floor(f * solid.length))]; return '#' + [0, 1, 2].map(k => raw[q * 4 + k].toString(16).padStart(2, '0')).join(''); };
+  return { width: Math.round(half * 2 * 100) / 100, dark: pick(0.06), color: pick(0.5), light: pick(0.97) };
 }
 
 /**
@@ -227,7 +276,7 @@ function segmentLimb(mask, w, h, p) {
     const a1 = norm(din), a2 = norm(dout), n = norm([a1[0] + a2[0], a1[1] + a2[1]]), u = [-n[1], n[0]];
     const { c, half } = across(j, u);
     const len = Math.min(Math.hypot(...din), Math.hypot(...dout));
-    return { c, n, r: Math.max(1.5, Math.min(half, 0.45 * len)) };
+    return { c, n, half, r: Math.max(1.5, Math.min(half, 0.45 * len)) };
   });
   const segs = chain.map((_, b) => ({ px: [], own: 0, pivot: b ? joints[b - 1].c.map(v => Math.round(v * 100) / 100) : pivot }));
   for (const q of pts) {
@@ -243,7 +292,7 @@ function segmentLimb(mask, w, h, p) {
       if (other >= 0) segs[other].px.push(q);
     }
   }
-  return { segs, kept };
+  return { segs, kept, half: joints[0].half };
 }
 
 /** Drop hairline leftovers (1–2 px wide edges of a cut limb) near the cut. */

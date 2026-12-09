@@ -19,7 +19,7 @@ The `mascot` MCP server rigs one mascot image automatically. You do the "seeing"
 5. **Arms and legs (optional, for wave / cheer / walk / run / dance).** For each limb, pass a part to **`mascot_preview_parts`**:
    - `name`, `kind` (`arm` | `leg` | `other`), `side` (`left` | `right` as seen in the image), and `layer` (`behind` is the usual choice; use `front` when the limb overlaps the body).
    - `pivot`: the joint, i.e. the shoulder or hip, where the limb meets the body.
-   - `joints` (strongly recommended for arms): `[elbow, wrist]` on the limb's center line. Put the wrist where the hand or cuff starts. The arm then bends at the elbow and the hand waves at the wrist, instead of swinging as one stiff stick. Joints snap to the limb's center, and every joint gets a round cap so it stays closed when bent. A leg may take `[knee]`.
+   - `joints` (strongly recommended for arms): `[elbow, wrist]` on the limb's center line. Put the wrist where the hand or cuff starts. The arm then bends at the elbow and the hand waves at the wrist, instead of swinging as one stiff stick. Joints snap to the limb's center, and every joint gets a round cap so it stays closed when bent. A leg may take `[knee]`. A jointed arm is redrawn as one smooth, shaded tube in its own colors from the shoulder to the wrist, and only the hand stays an image. This looks natural at any angle, without chopped ends. For sleeves with a pattern or text, pass `hose: false` to keep rigid image segments instead. The hand keeps its real image for fists and relaxed hands. For open poses it crossfades to a drawn, shaded glove in the hand's own colors, which can open its palm, point, show a peace sign, turn, and wiggle its fingers. Actions pick a hand pose by themselves: waving opens the palm, running makes fists, and dancing uses jazz hands. A clip's `hands` option fixes a pose. Pass `hand: 'image'` to keep the drawn hand as it is.
    - `polygon`: 6 to 14 points around the limb. Start at the joint and include the hand or shoe. Cut-outs grow into same-colored pixels on their own, so a polygon that is slightly loose is fine. Don't let it cover the body.
    - Check the returned images. The overlay shows the polygons. The sheet shows the limbs removed (holes should be filled), then rest, cheer and run. On jointed arms, check that the elbow looks closed and that the whole hand moves with the last bone. Fix any part that drags along a piece of body, or that leaves a bit of arm behind.
    - Mirror the right-side limbs from the left ones (x' = 1 − x) when the mascot is symmetric.
@@ -60,6 +60,7 @@ mascot.wave();                  // greet (side: 'left'|'right'), back to idle af
 mascot.cheer();                 // both arms up, little hops
 mascot.walk(); mascot.run(); mascot.dance(); mascot.stop();   // looping, crossfaded
 mascot.play(MascotAction.run, duration: Duration(seconds: 3));
+mascot.handPose = MascotHandPose.point;   // fist, open, point, peace, relaxed; null = follow the action
 ```
 Give `MascotView` a bounded size (`SizedBox(width: 180, height: 220, child: MascotView(...))`). Hook reactions into real app events:
 - a correct answer triggers `happy()` or `cheer()`;

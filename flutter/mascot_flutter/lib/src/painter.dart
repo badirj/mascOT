@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 
 import 'controller.dart';
+import 'hands.dart';
 import 'limbs.dart';
 import 'model.dart';
 
@@ -66,21 +67,103 @@ class MascotPainter extends CustomPainter {
     canvas.translate(-d.anchor.dx, -d.anchor.dy);
 
     final w = p.actionBlend * p.actionBlend * (3 - 2 * p.actionBlend);
-    // a bone turns around its joint, on top of its parent's transform
-    void bone(MascotPart pt) {
-      if (pt.parent >= 0) bone(d.parts[pt.parent]);
-      final (r0, y0) = limbPartPose(p.prevAction, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
-      final (r1, y1) = limbPartPose(p.action, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
-      final rot = r0 + (r1 - r0) * w, dy = (y0 + (y1 - y0) * w) * H;
-      canvas.translate(pt.pivot.dx, pt.pivot.dy + dy);
-      canvas.rotate(rot * math.pi / 180);
-      canvas.translate(-pt.pivot.dx, -pt.pivot.dy);
+    // absolute bone poses (hose arms bend smoothly, the hand follows the tube's end)
+    final local = [
+      for (final pt in d.parts)
+        () {
+          final (r0, y0) = limbPartPose(p.prevAction, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
+          final (r1, y1) = limbPartPose(p.action, p.time, pt.kind, pt.side, waveSide: p.waveSide, bone: pt.bone, bones: pt.bones);
+          return (r0 + (r1 - r0) * w, y0 + (y1 - y0) * w);
+        }(),
+    ];
+    final (abs, hoses) = solveBones(
+      [for (final pt in d.parts) (pivot: pt.pivot, parent: pt.parent, hose: pt.hose != null)],
+      local,
+      H,
+    );
+
+    void hand(MascotPart pt, MascotHand h, BonePose b) {
+      final r = b.rot * math.pi / 180;
+      final u = Offset(h.rest.dx * math.cos(r) - h.rest.dy * math.sin(r), h.rest.dx * math.sin(r) + h.rest.dy * math.cos(r));
+      final hp = HandParams.mix(
+        handPoseFor(p.prevAction, p.time, pt.side, waveSide: p.waveSide, pose: p.handPose),
+        handPoseFor(p.action, p.time, pt.side, waveSide: p.waveSide, pose: p.handPose),
+        w,
+      );
+      final vec = hp.vec.clamp(0.0, 1.0);
+      // real glove image for fists, crossfading to the drawn glove for open poses
+      final img = pt.image;
+      if (img != null && vec < 0.99) {
+        canvas.save();
+        canvas.translate(b.pos.dx, b.pos.dy);
+        canvas.rotate(b.rot * math.pi / 180);
+        canvas.translate(-pt.pivot.dx, -pt.pivot.dy);
+        canvas.drawImage(img, pt.origin, Paint()..color = Color.fromRGBO(0, 0, 0, 1 - vec)..filterQuality = FilterQuality.medium);
+        canvas.restore();
+      }
+      if (vec < 0.01) return;
+      canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, vec));
+      final ol = math.max(1.0, 0.05 * h.width);
+      for (final unit in handUnits(h.len, h.width, b.pos, u, pt.side, hp)) {
+        for (final (color, width, op, off) in [
+          (h.dark, unit.width, 1.0, 0.0),
+          (h.color, math.max(1.0, unit.width - 2 * ol), 1.0, 0.0),
+          (h.light, unit.width * 0.55, 0.45, 0.1 * unit.width),
+          (h.spec, unit.width * 0.18, 0.55, 0.22 * unit.width),
+        ]) {
+          final o = Offset(-off * 0.707, -off * 0.707);
+          final path = Path();
+          for (final (a, c) in unit.segs) {
+            path
+              ..moveTo(a.dx + o.dx, a.dy + o.dy)
+              ..lineTo(c.dx + o.dx, c.dy + o.dy);
+          }
+          canvas.drawPath(
+            path,
+            Paint()
+              ..isAntiAlias = true
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = width
+              ..color = color.withValues(alpha: op),
+          );
+        }
+      }
+      canvas.restore();
     }
 
     void part(MascotPart pt) {
+      final i = d.parts.indexOf(pt);
+      if (pt.hand != null) return hand(pt, pt.hand!, abs[i]);
+      final img = pt.image;
+      if (img == null) {
+        final h = pt.hose;
+        if (h == null) return;
+        for (final c in hoses) {
+          if (c.index != i) continue;
+          final path = Path()
+            ..moveTo(c.s.dx, c.s.dy)
+            ..quadraticBezierTo(c.q.dx, c.q.dy, c.w.dx, c.w.dy);
+          for (final (color, width, op) in [(h.dark, h.width, 1.0), (h.color, h.width * 0.7, 1.0), (h.light, h.width * 0.16, 0.45)]) {
+            canvas.drawPath(
+              path,
+              Paint()
+                ..isAntiAlias = true
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeWidth = width
+                ..color = color.withValues(alpha: op),
+            );
+          }
+        }
+        return;
+      }
+      final b = abs[i];
       canvas.save();
-      bone(pt);
-      canvas.drawImage(pt.image, pt.origin, _img);
+      canvas.translate(b.pos.dx, b.pos.dy);
+      canvas.rotate(b.rot * math.pi / 180);
+      canvas.translate(-pt.pivot.dx, -pt.pivot.dy);
+      canvas.drawImage(img, pt.origin, _img);
       canvas.restore();
     }
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import 'hands.dart';
 import 'limbs.dart';
 
 /// The animated values the painter draws. All are small, unitless amounts.
@@ -21,6 +22,9 @@ class MascotPose {
   double actionBlend = 1;
   double time = 0; // seconds, drives limb cycles
   String waveSide = 'right';
+
+  /// Fixed pose for vector hands; null = follows the action.
+  MascotHandPose? handPose;
 }
 
 double _smooth(double a, double b, double x) {
@@ -160,6 +164,10 @@ class MascotController extends ChangeNotifier {
   void stop() => play(MascotAction.idle);
 
   MascotAction get action => pose.action;
+
+  /// Hold a hand pose (fist, open, point, peace...) on vector hands; null = follow the action.
+  set handPose(MascotHandPose? v) => pose.handPose = v;
+  MascotHandPose? get handPose => pose.handPose;
 
   // ---------- frame update (called by MascotView every tick) ----------
 

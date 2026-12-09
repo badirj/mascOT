@@ -190,7 +190,7 @@ function runtimeDoc(name, rig, base, eyesAlt, mouthAlt, style) {
     anchor: { x: r(rig.ax), y: r(rig.ay) }, span: r(rig.span),
     parts: rig.parts.map(p => ({
       name: p.name, chain: p.chain, kind: p.kind, side: p.side, layer: p.layer, parent: p.parent, bone: p.bone, bones: p.bones,
-      x: p.x, y: p.y, w: p.w, h: p.h, pivot: p.pivot.map(r), png: p.png.toString('base64'),
+      x: p.x, y: p.y, w: p.w, h: p.h, pivot: p.pivot.map(r), png: p.png ? p.png.toString('base64') : null, ...(p.hose ? { hose: p.hose } : {}), ...(p.hand ? { hand: p.hand } : {}),
     })),
     eyes: rig.eyes.map(e => ({
       ...ell(e), lid: e.lid, sclera: e.sclera, pupil: ell(e.pupil),

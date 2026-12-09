@@ -19,6 +19,7 @@ mascot.bounce(times: 3);
 mascot.wave();              // or wave(side: 'left')
 mascot.cheer();
 mascot.walk(); mascot.run(); mascot.dance(); mascot.stop();
+mascot.handPose = MascotHandPose.open; // fist, point, peace, relaxed; null = follow the action
 mascot.lookAt(const Offset(1, 0));   // look right (x,y in -1..1)
 mascot.clearLook();
 mascot.speaking = true;     // simulated talking

@@ -40,6 +40,23 @@ class MascotEye {
   final double shadeRadius;
 }
 
+/// Style of an arm redrawn as one smooth shaded tube (shoulder → elbow → wrist).
+class MascotHose {
+  const MascotHose({required this.width, required this.dark, required this.color, required this.light});
+  final double width;
+  final Color dark, color, light;
+}
+
+/// A vector glove that replaces the hand image (fist, open palm, fingers...).
+class MascotHand {
+  const MascotHand({required this.len, required this.width, required this.rest, required this.dark, required this.color, required this.light, required this.spec});
+  final double len, width;
+
+  /// Direction from the wrist along the hand in the rest pose.
+  final Offset rest;
+  final Color dark, color, light, spec;
+}
+
 /// A cut-out limb (arm, leg, ...) drawn separately so it can swing.
 class MascotPart {
   const MascotPart({
@@ -53,7 +70,15 @@ class MascotPart {
     this.parent = -1,
     this.bone = 0,
     this.bones = 1,
+    this.hose,
+    this.hand,
   });
+
+  /// Set on the hand bone of an arm with a vector glove.
+  final MascotHand? hand;
+
+  /// Set on the first bone of an arm drawn as a tube (its bones carry no image).
+  final MascotHose? hose;
 
   final String name;
 
@@ -77,7 +102,8 @@ class MascotPart {
 
   /// Joint the part rotates around, in mascot image pixels.
   final Offset pivot;
-  final ui.Image image;
+  /// Null for bones that are drawn as a tube.
+  final ui.Image? image;
 }
 
 Color _hex(String? s, Color fallback) {
@@ -171,7 +197,9 @@ class MascotData {
     final mouthImg = mouthOpen != null ? images[k++] : null;
 
     final rawParts = (j['parts'] as List? ?? const []).cast<Map<String, dynamic>>();
-    final partImages = await Future.wait([for (final p in rawParts) _decode(p['png'] as String)]);
+    final partImages = await Future.wait([
+      for (final p in rawParts) p['png'] == null ? Future<ui.Image?>.value(null) : _decode(p['png'] as String),
+    ]);
     final parts = <MascotPart>[
       for (var i = 0; i < rawParts.length; i++)
         MascotPart(
@@ -188,6 +216,27 @@ class MascotData {
           parent: (rawParts[i]['parent'] as num?)?.toInt() ?? -1,
           bone: (rawParts[i]['bone'] as num?)?.toInt() ?? 0,
           bones: (rawParts[i]['bones'] as num?)?.toInt() ?? 1,
+          hand: rawParts[i]['hand'] == null ? null : () {
+            final h = rawParts[i]['hand'] as Map;
+            final u0 = (h['u0'] as List).cast<num>();
+            return MascotHand(
+              len: (h['len'] as num).toDouble(),
+              width: (h['width'] as num).toDouble(),
+              rest: Offset(u0[0].toDouble(), u0[1].toDouble()),
+              dark: _hex(h['dark'] as String?, const Color(0xFF8A5000)),
+              color: _hex(h['color'] as String?, const Color(0xFFE09010)),
+              light: _hex(h['light'] as String?, const Color(0xFFFFC040)),
+              spec: _hex(h['spec'] as String?, const Color(0xFFFFE6B0)),
+            );
+          }(),
+          hose: rawParts[i]['hose'] == null
+              ? null
+              : MascotHose(
+                  width: ((rawParts[i]['hose'] as Map)['width'] as num).toDouble(),
+                  dark: _hex((rawParts[i]['hose'] as Map)['dark'] as String?, const Color(0xFF000000)),
+                  color: _hex((rawParts[i]['hose'] as Map)['color'] as String?, const Color(0xFF222222)),
+                  light: _hex((rawParts[i]['hose'] as Map)['light'] as String?, const Color(0xFF555555)),
+                ),
         ),
     ];
 

@@ -1,6 +1,8 @@
 // Renders one frame of the rig as SVG (mirrors the Lottie layer stack),
 // plus helper overlays (grid, region outlines) for the agent to check its work.
 import { sphereStops } from './color.js';
+import { HOSE_STROKES } from '../../core/limbs.js';
+import { handStrokes } from '../../core/hands.js';
 
 const f = v => Math.round(v * 100) / 100;
 
@@ -11,14 +13,28 @@ export function frameSVG(rig, geo, { base, eyesAlt, mouthAlt, lash, mouthColor, 
   const grad = (id, e, hex) => `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(e.shadeCenter[0])}" cy="${f(e.shadeCenter[1])}" r="${f(e.shadeRadius)}">` +
     sphereStops(hex).map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('') + `</radialGradient>`;
 
-  // a bone's transform = its parent's transform, then its own turn around its joint
-  const boneTr = i => {
-    const p = rig.parts[i], g = geo.parts[i];
-    const own = `translate(${f(p.pivot[0] + g.dx)} ${f(p.pivot[1] + g.dy)}) rotate(${f(g.rot)}) translate(${f(-p.pivot[0])} ${f(-p.pivot[1])})`;
-    return p.parent >= 0 ? boneTr(p.parent) + ' ' + own : own;
+  // geo.parts are absolute bone poses; hose arms are drawn as one shaded tube
+  const hoseSvg = i => {
+    const h = geo.hoses.find(x => x.i === i), st = rig.parts[i].hose;
+    if (!h) return '';
+    const d = `M${f(h.S[0])} ${f(h.S[1])} Q${f(h.Q[0])} ${f(h.Q[1])} ${f(h.W[0])} ${f(h.W[1])}`;
+    return HOSE_STROKES(st).map(([c, w, o]) => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${f(w)}" stroke-opacity="${o}" stroke-linecap="round"/>`).join('');
   };
-  const part = (p, i) => `<g transform="${boneTr(i)}">` +
-    `<image xlink:href="${p.dataURL}" href="${p.dataURL}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}"/></g>`;
+  const handSvg = i => {
+    const h = (geo.hands || []).find(x => x.i === i), hand = rig.parts[i].hand;
+    if (!h || h.vec < 0.01) return '';
+    return `<g opacity="${f(h.vec)}">` + h.units.map(un => handStrokes(hand, un.w).map(([key, w, o, off]) => {
+      const d = un.segs.map(([a, b]) => `M${f(a[0] - off * 0.707)} ${f(a[1] - off * 0.707)}L${f(b[0] - off * 0.707)} ${f(b[1] - off * 0.707)}`).join('');
+      return `<path d="${d}" fill="none" stroke="${hand[key]}" stroke-width="${f(w)}" stroke-opacity="${o}" stroke-linecap="round"/>`;
+    }).join('')).join('') + '</g>';
+  };
+  const part = (p, i) => {
+    if (!p.dataURL) return hoseSvg(i);
+    const g = geo.parts[i], vec = p.hand ? ((geo.hands || []).find(x => x.i === i)?.vec ?? 0) : 0;
+    if (vec > 0.99) return handSvg(i);
+    return `<g opacity="${f(1 - vec)}" transform="translate(${f(g.pos[0])} ${f(g.pos[1])}) rotate(${f(g.rot)}) translate(${f(-p.pivot[0])} ${f(-p.pivot[1])})">` +
+    `<image xlink:href="${p.dataURL}" href="${p.dataURL}" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}"/></g>` + (p.hand ? handSvg(i) : '');
+  };
   rig.parts.forEach((p, i) => { if (p.layer !== 'front') body.push(part(p, i)); });
   body.push(img(base));
 
